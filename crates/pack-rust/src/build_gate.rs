@@ -131,8 +131,8 @@ fn run_machete_step(ctx: &GateContext<'_>) -> StepResult {
     }
     run_cmd_step(
         "rust_machete",
-        "cargo",
-        &["machete"],
+        "cargo-machete",
+        &["."],
         ctx.root,
         "No unused Cargo dependencies found",
         "Unused dependencies found in Cargo.toml — remove them to speed up builds.",

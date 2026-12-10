@@ -101,7 +101,7 @@ pub fn plan_rust_init(root: &Path) -> Vec<InitAction> {
         (
             "deny.toml",
             "Restricts dependencies to permissive licenses and flags multiple versions or unknown registries.",
-            "[graph]\nall-features = true\n\n[advisories]\nversion = 2\nyanked = \"warn\"\n\n[licenses]\nversion = 2\nallow = [\"MIT\", \"Apache-2.0\", \"BSD-2-Clause\", \"BSD-3-Clause\", \"ISC\", \"Unicode-3.0\", \"Zlib\"]\n\n[bans]\nmultiple-versions = \"warn\"\nwildcards = \"deny\"\n",
+            "[graph]\nall-features = true\n\n[advisories]\nversion = 2\nyanked = \"warn\"\n\n[licenses]\nversion = 2\nallow = [\"MIT\", \"Apache-2.0\", \"BSD-2-Clause\", \"BSD-3-Clause\", \"ISC\", \"Unicode-3.0\", \"Zlib\"]\n\n[bans]\nmultiple-versions = \"warn\"\nwildcards = \"deny\"\nallow-wildcard-paths = true\n",
             InitExecutable::Regular,
         ),
         (
