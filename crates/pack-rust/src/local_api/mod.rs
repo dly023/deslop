@@ -1,17 +1,16 @@
 //! Offline API inspector for workspace crates and `$CARGO_HOME/registry/src`.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::Read;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use core_scanner::dsm::workspace_member_dirs;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-const MAX_READ_BYTES: u64 = 256 * 1024;
-const MAX_DOC_LINES: usize = 6;
-const MAX_PUB_ITEMS: usize = 35;
+mod surface;
+
+use surface::{extract_surface_from_root, read_bounded_non_symlink};
 
 /// Extracted public API surface for a local workspace or cached registry crate.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,8 +212,7 @@ fn read_crate_from_dir(
         dir.join("src/main.rs")
     };
     let (doc_summary, pub_items) = if lib_path.is_file() {
-        let src_raw = read_bounded_non_symlink(&lib_path)?;
-        extract_lib_surface(&src_raw)
+        extract_surface_from_root(&lib_path)?
     } else {
         (Vec::new(), Vec::new())
     };
@@ -229,24 +227,6 @@ fn read_crate_from_dir(
         doc_summary,
         pub_items,
     })
-}
-
-fn read_bounded_non_symlink(path: &Path) -> Result<String, String> {
-    let meta = fs::symlink_metadata(path)
-        .map_err(|e| format!("Could not inspect '{}': {e}.", path.display()))?;
-    if meta.file_type().is_symlink() {
-        return Err(format!(
-            "Refusing to read symlink '{}': expected a regular source file.",
-            path.display()
-        ));
-    }
-    let file =
-        File::open(path).map_err(|e| format!("Could not open '{}': {e}.", path.display()))?;
-    let mut buf = Vec::new();
-    file.take(MAX_READ_BYTES)
-        .read_to_end(&mut buf)
-        .map_err(|e| format!("Could not read '{}': {e}.", path.display()))?;
-    Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
 struct ManifestMeta {
@@ -303,81 +283,6 @@ fn parse_manifest_meta(raw: &str) -> ManifestMeta {
     }
 }
 
-fn extract_lib_surface(src: &str) -> (Vec<String>, Vec<String>) {
-    let mut docs = Vec::new();
-    let mut items = Vec::new();
-    let lines: Vec<&str> = src.lines().collect();
-    let mut brace_depth = 0isize;
-    let mut idx = 0usize;
-
-    while idx < lines.len() {
-        let trimmed = lines[idx].trim();
-        if brace_depth == 0 && trimmed.starts_with("//!") && docs.len() < MAX_DOC_LINES {
-            let doc_line = trimmed.trim_start_matches("//!").trim();
-            if !doc_line.is_empty() {
-                docs.push(doc_line.to_string());
-            }
-        }
-        if brace_depth == 0 && items.len() < MAX_PUB_ITEMS && is_top_level_pub_decl(trimmed) {
-            let (sig, consumed) = collect_pub_signature(&lines, idx);
-            items.push(sig);
-            for line in &lines[idx..idx + consumed] {
-                brace_depth += count_braces(line);
-            }
-            idx += consumed;
-            continue;
-        }
-        brace_depth += count_braces(lines[idx]);
-        idx += 1;
-    }
-    (docs, items)
-}
-
-fn is_top_level_pub_decl(trimmed: &str) -> bool {
-    const PREFIXES: &[&str] = &[
-        "pub mod ",
-        "pub struct ",
-        "pub enum ",
-        "pub trait ",
-        "pub fn ",
-        "pub async fn ",
-        "pub const fn ",
-        "pub type ",
-        "pub const ",
-        "pub use ",
-    ];
-    PREFIXES.iter().any(|p| trimmed.starts_with(p))
-}
-
-fn collect_pub_signature(lines: &[&str], start: usize) -> (String, usize) {
-    let mut joined = String::new();
-    let mut consumed = 0usize;
-    for raw in lines.iter().skip(start).take(6) {
-        consumed += 1;
-        let part = raw.trim();
-        if !joined.is_empty() {
-            joined.push(' ');
-        }
-        if let Some(pos) = part.find('{') {
-            let head = part[..pos].trim_end();
-            joined.push_str(head);
-            joined.push_str(" { ... }");
-            break;
-        }
-        joined.push_str(part);
-        if part.ends_with(';') {
-            break;
-        }
-    }
-    (joined, consumed.max(1))
-}
-
-fn count_braces(line: &str) -> isize {
-    let opens = isize::try_from(line.matches('{').count()).unwrap_or(0);
-    let closes = isize::try_from(line.matches('}').count()).unwrap_or(0);
-    opens - closes
-}
-
 fn crate_names_match(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b) || a.replace('-', "_") == b.replace('-', "_")
 }
@@ -428,6 +333,82 @@ mod tests {
         assert!(api.pub_items.iter().any(|i| i.contains("pub fn connect(")));
         assert!(api.render_markdown().contains("Public Surface"));
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn syn_surface_handles_generics_submodules_and_syntax_fallback() {
+        let id = API_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("deslop-api-ext-{}-{id}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src/nested")).unwrap();
+        fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"ext_lib\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("src/lib.rs"),
+            "//! Root summary.\npub mod sub;\npub mod nested;\npub type Alias<T> = Option<T>;\npub const MAX_ITEMS: usize = 60;\npub use nested::Widget;\npub fn long_generic<\n    T: Clone,\n    U: Send,\n>(a: T, b: U) -> (T, U)\nwhere\n    T: Sync,\n{\n    (a, b)\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("src/sub.rs"),
+            "pub struct SubCfg { pub x: i32 }\npub fn init() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("src/nested/mod.rs"),
+            "pub struct Widget;\npub enum Mode { Fast }\n",
+        )
+        .unwrap();
+
+        let api = inspect_local_crate(&dir, "ext_lib", None).unwrap();
+        assert!(
+            api.pub_items
+                .iter()
+                .any(|i| i.contains("pub fn long_generic<"))
+        );
+        assert!(
+            api.pub_items
+                .iter()
+                .any(|i| i.contains("pub type Alias<T>"))
+        );
+        assert!(
+            api.pub_items
+                .iter()
+                .any(|i| i.contains("pub const MAX_ITEMS"))
+        );
+        assert!(
+            api.pub_items
+                .iter()
+                .any(|i| i.contains("pub use nested::Widget;"))
+        );
+        assert!(
+            api.pub_items
+                .iter()
+                .any(|i| i.contains("pub struct sub::SubCfg"))
+        );
+        assert!(
+            api.pub_items
+                .iter()
+                .any(|i| i.contains("pub fn sub::init()"))
+        );
+        assert!(
+            api.pub_items
+                .iter()
+                .any(|i| i.contains("pub enum nested::Mode"))
+        );
+
+        fs::write(dir.join("src/lib.rs"), "//! Fallback summary.\npub fn valid_after_broken(x: i32) { let _ = x; }\nfn broken( {\n").unwrap();
+        let fallback = inspect_local_crate(&dir, "ext_lib", None).unwrap();
+        assert_eq!(fallback.doc_summary, vec!["Fallback summary.".to_string()]);
+        assert!(
+            fallback
+                .pub_items
+                .iter()
+                .any(|i| i.contains("pub fn valid_after_broken"))
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

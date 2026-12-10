@@ -2,13 +2,13 @@
 
 use std::path::Path;
 
-use core_contract::types::{CodeAssumptions, FileScope, Finding, Lang, Layer, Severity};
+use core_contract::types::{Finding, Lang, Layer, Severity};
 use core_ratchet::reason::validate_reason;
 use core_scanner::rules::extract_reason_attr;
-use core_scanner::walker::{ScannedFile, read_file_text};
+use core_scanner::walker::ScannedFile;
 
 use crate::rules_catalog::RUST_RULES;
-use crate::strip::{StrippedLine, has_macro_call, has_method_call, has_word, strip_rust_file};
+use crate::strip::{StrippedLine, has_method_call, has_word};
 
 pub(crate) const BROAD_ALLOW_GROUPS: &[&str] = &[
     "warnings",
@@ -47,41 +47,6 @@ const FALLIBLE_DROP_METHODS: &[&str] = &[
 ];
 
 /// Counts production `#[allow]`, `unsafe`, `extern`, and inline assembly metrics.
-#[must_use]
-pub(crate) fn collect_rust_assumptions_impl(files: &[ScannedFile]) -> CodeAssumptions {
-    let mut assumptions = CodeAssumptions::default();
-    for file in files {
-        if file.lang != Lang::Rust || file.is_manifest || file.scope != FileScope::Production {
-            continue;
-        }
-        let Some(raw) = read_file_text(file) else {
-            continue;
-        };
-        for line in strip_rust_file(raw) {
-            if line.in_test {
-                continue;
-            }
-            let trimmed = line.code.trim();
-            if trimmed.starts_with("#[allow(") || trimmed.starts_with("#![allow(") {
-                assumptions.allow_attributes += 1;
-            }
-            if has_unsafe_token(trimmed) {
-                assumptions.unsafe_blocks += 1;
-            }
-            if has_word(trimmed, "extern") && trimmed.contains('"') {
-                assumptions.ffi_externs += 1;
-            }
-            if has_macro_call(trimmed, "asm")
-                || has_macro_call(trimmed, "naked_asm")
-                || has_macro_call(trimmed, "global_asm")
-            {
-                assumptions.inline_asm += 1;
-            }
-        }
-    }
-    assumptions
-}
-
 pub(crate) fn check_unsafe_and_lint_attrs(
     file: &ScannedFile,
     raw_lines: &[&str],
