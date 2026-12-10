@@ -33,9 +33,14 @@ These principles govern every code change, architecture decision, and review in 
 ## 7. Encode First, Delete Prose
 - Whenever a review rule or bug pattern can be checked statically or by tests, encode it as a `deslop` rule or compiler lint, prove it fails on bad code, and delete duplicate documentation prose.
 
-## 8. Two-Layer Architecture (Hard Core Contracts, Disposable Leaves)
-- **Layer 1 — Core data structures & module boundaries**: Slow down here; lock invariants into explicit enums/newtypes (`RustFeatureSelection`), single-source renderers, and strict one-way dependencies so illegal states are unrepresentable.
-- **Layer 2 — Business logic, commands & UI leaves**: Keep leaf modules flat, isolated, and disposable. Prefer honest local duplication over premature shared abstractions, and refactor only when blocked on the current change (*make the change easy, then make the easy change*) without touching unrelated neighbors.
+## 8. Two-Layer Architecture: Abstract Contracts, Not Processes
+- **Layer 1 — Hard core (abstract early, keep narrow)**: Only four kinds of boundary earn an early shared abstraction:
+  1. **Contracts & data shapes** — what crosses a boundary, never how it is produced (`core-contract` types, the `LanguagePack` trait, persisted receipt/waiver JSON). Keep contracts narrow: a trait that dictates call order or a growing `mode` enum is a process in disguise.
+  2. **Stateless primitives** — deterministic, business-free transforms (`core_contract::hash`, `core_contract::time`); prefer a vetted crate over a hand-rolled one (§9).
+  3. **Thin I/O shells** — one adapter per uncontrolled outside world (`core-io` for files and subprocesses), shaped by what callers need, never a universal gateway.
+  4. **Global invariants** — rules where one missed copy is an incident (rule catalogs, receipt taint logic, `RepoConfig` validation): one source of truth, locked into enums/newtypes and Able-to-fail tests so illegal states are unrepresentable.
+- **Layer 2 — Disposable leaves (never abstract processes)**: Commands, rule implementations, per-language scanners, workflows, and UI stay flat and independent. Do not extract shared business flows, "universal" forms or pipelines, or helpers steered by `bool`/`mode` flags—duplication is cheaper than the wrong abstraction. Refactor only when blocked on the current change (*make the change easy, then make the easy change*), never neighbors you did not touch.
+- **Co-change test**: Before extracting two similar pieces, ask *"When requirements shift in six months, must these change together, or will they likely diverge?"* Must change together → extract (true duplication). Likely to diverge → keep the duplication (coincidental similarity).
 
 ## 9. Dependencies by Evidence
 - Adopt external crates only when benchmarked performance, spec-compliant parsing, or correctness wins outweigh build cost—never out of habit and never as a zero-dependency dogma that produces brittle hand-rolled parsers.

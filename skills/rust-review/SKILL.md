@@ -37,6 +37,7 @@ cargo test --workspace
    - `&String` / `&Vec<T>` / `&Box<T>` parameters instead of `&str` / `&[T]` / `&T`.
    - Raw `bool` parameters instead of two-variant enums; `Rc`/`Arc`/`RefCell` leaked into public signatures.
    - Missing `Debug`, `Display`, `Default` alongside `new()`, `#[non_exhaustive]` on public cross-crate enums, or `#[must_use]` on pure functions.
+   - Wrong abstraction boundaries: shared helpers or traits that encode a business process or call order (instead of a contract, stateless primitive, thin I/O shell, or global invariant), or helpers steered by `bool`/`mode` flags. Apply the co-change test from `ai/principles.md` §8: extract only code that must change together; keep coincidental duplication.
 4. **Idioms & Clarity (`Consider`)**:
    - Gratuitous `.clone()`, non-prelude wildcard imports (`use foo::*;`), `HashMap` iteration order leaking into deterministic output or tests, `#![deny(warnings)]` in source, `#[allow]` used where `#[expect]` fits.
 5. **Documentation & Tests (`Should fix` / `Consider`)**:

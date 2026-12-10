@@ -35,7 +35,7 @@ Dependencies may only flow strictly downward across layers, never sideways betwe
   - `pack-ts`: 9 static D0 rules (`any`, unjustified suppressions, empty catch, fallback secrets, console, JSON deep clone, `.sort()`, async-without-await, voided promises) + `D1` (`tsc`, `oxlint`/`biome`/`eslint`, `knip`) + `init`/`doctor`.
   - `pack-wire`: 4 cross-language contract rules (`WIRE_EXHAUSTIVE_DESTRUCTURE`, `WIRE_STRINGLY_JSON_SCRAPE`, `WIRE_RAW_RPC_CALL`, `WIRE_ORPHAN_EVENT_TOPIC`).
 - **Layer 2 — AI Cognitive Harness (`ai-harness`)**
-  - Canonical `ai/` principles (including Two-Layer Architecture and Dependency Policy), blinded eval rubric, independent `copy-clarity-reviewer` agent, 10 workflow/verification skills, copy-review packet builder, and deterministic multi-harness sync (`deslop ai sync [--check]`).
+  - Canonical `ai/` principles (including Two-Layer Architecture — Abstract Contracts, Not Processes, with the co-change test — and Dependency Policy), blinded eval rubric, independent `copy-clarity-reviewer` agent, 10 workflow/verification skills, copy-review packet builder, and deterministic multi-harness sync (`deslop ai sync [--check]`).
 - **Layer 3 — MCP Server (`mcp-server`)**
   - In-process stdio JSON-RPC 2.0 MCP server with injected `&[&dyn LanguagePack]` (`2024-11-05` & `2025-06-18`, bounded `4 MiB` frames, `outputSchema`, `annotations`, `structuredContent`, `prompts/list` + `prompts/get` across 5 prompts, and 9 read/verify `deslop_*` tools — deliberately excluding agent-issued waivers, which remain human-only CLI governance).
 - **Layer 4 — CLI Entrypoint (`cli-app`, `deslop` binary)**
