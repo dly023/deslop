@@ -37,3 +37,5 @@ pack-rust = { path = "crates/pack-rust" }
 pack-go = { path = "crates/pack-go" }
 pack-ts = { path = "crates/pack-ts" }
 pack-wire = { path = "crates/pack-wire" }
+ai-harness = { path = "crates/ai-harness" }
+mcp-server = { path = "crates/mcp-server" }

@@ -30,12 +30,15 @@ Dependencies may only flow strictly downward across layers, never sideways betwe
   - `core-runner`: `LanguagePack` trait and orchestrator dispatching `check`, `gate`, and `doctor` across enabled packs.
 - **Layer 1 — Language & Boundary Packs (`pack-*`)**
   - `pack-rust`: Flagship 29-rule static scanner (`unwrap`, `panic!`, `Drop` panics, undocumented `unsafe`, lock-across-`.await`, blocking I/O in async, unread pipes, unbounded deflate, SQLite deferred write tx, duplicate `Cargo.lock` semver analyzer, build timing correlator) + `D1` gate + `init`/`doctor`.
-  - *(Checkpoint 2)* `pack-go`, `pack-ts`, `pack-wire`: Go, TypeScript, and cross-language backend↔frontend contract parity packs.
-- **Layer 2 — AI Cognitive Harness (`ai-*`)** *(Checkpoint 2)*
-  - `ai-harness`: Engineering principles, lean playbooks, formal-verification workflow with Able-to-fail proof, deletion-first anti-theater rules, copy-clarity audit, and deterministic multi-harness generator (Antigravity, Claude Code, Codex, Cursor).
-- **Layer 3 — Entrypoints (`cli-app`, `mcp-server`)**
-  - `cli-app` (`deslop` binary): Self-explanatory CLI for developers and CI.
-  - *(Checkpoint 2)* `mcp-server`: Zero-dependency stdio JSON-RPC 2.0 server exposing `deslop` tools directly to coding agents.
+  - `pack-go`: 9 static D0 rules + zero-dependency `.go-arch-lint.yml` v3 import-boundary enforcement + `D1` (`gofmt`, `go vet`, `go test -race`, `golangci-lint`, `go-arch-lint`, `govulncheck`) + `init`/`doctor`.
+  - `pack-ts`: 9 static D0 rules (`any`, unjustified suppressions, empty catch, fallback secrets, console, JSON deep clone, `.sort()`, async-without-await, voided promises) + `D1` (`tsc`, `oxlint`/`biome`/`eslint`, `knip`) + `init`/`doctor`.
+  - `pack-wire`: 4 cross-language contract rules (`WIRE_EXHAUSTIVE_DESTRUCTURE`, `WIRE_STRINGLY_JSON_SCRAPE`, `WIRE_RAW_RPC_CALL`, `WIRE_ORPHAN_EVENT_TOPIC`).
+- **Layer 2 — AI Cognitive Harness (`ai-harness`)**
+  - Canonical `ai/` principles, blinded eval rubric, independent `copy-clarity-reviewer` agent, 7 workflow/verification skills, copy-review packet builder, and deterministic multi-harness sync for Antigravity, Claude Code, Codex, and Cursor (`deslop ai sync [--check]`).
+- **Layer 3 — MCP Server (`mcp-server`)**
+  - Zero-dependency stdio JSON-RPC 2.0 server exposing `deslop_*` tools directly to coding agents without duplicating business logic.
+- **Layer 4 — CLI Entrypoint (`cli-app`, `deslop` binary)**
+  - Self-explanatory developer and CI CLI uniting all packs, harness generation, and MCP serving.
 
 ## 4. Two Foundational Invariants
 

@@ -1,5 +1,5 @@
 languages = ["rust"]
 max_prod_file_lines = 500
-layer_order = ["core", "pack", "ai", "cli", "mcp"]
+layer_order = ["core", "pack", "ai", "mcp", "cli"]
 exclude_dirs = ["tests/fixtures"]
 disabled_rules = []
