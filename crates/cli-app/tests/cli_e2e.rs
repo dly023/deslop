@@ -1,0 +1,187 @@
+//! End-to-end CLI tests verifying help output, unknown-flag rejection, checks, waivers, and receipt diffs.
+
+use std::fs;
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static CLI_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn bin_path() -> &'static str {
+    env!("CARGO_BIN_EXE_deslop")
+}
+
+fn temp_repo(label: &str) -> std::path::PathBuf {
+    let id = CLI_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("deslop-cli-{label}-{}-{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    dir
+}
+
+#[test]
+fn cli_help_and_unknown_flag_rejection() {
+    let help = Command::new(bin_path()).arg("--help").output().unwrap();
+    assert!(help.status.success());
+    let stdout = String::from_utf8_lossy(&help.stdout);
+    assert!(stdout.contains("deslop"));
+    assert!(stdout.contains("check"));
+    assert!(stdout.contains("gate"));
+
+    for sub in [
+        "doctor", "init", "check", "gate", "inspect", "deps", "timings",
+    ] {
+        let bad = Command::new(bin_path())
+            .args([sub, "--definitely-invalid-flag"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            bad.status.code(),
+            Some(1),
+            "expected exit 1 on unknown flag for {sub}"
+        );
+        let err = String::from_utf8_lossy(&bad.stderr);
+        assert!(
+            err.contains("--help"),
+            "expected helpful hint for {sub}, got: {err}"
+        );
+    }
+}
+
+#[test]
+fn cli_check_catches_bad_rust_and_passes_clean_rust() {
+    let dir = temp_repo("check");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/main.rs"),
+        "fn main() { let _x = Some(1).unwrap(); }\n",
+    )
+    .unwrap();
+
+    let bad = Command::new(bin_path())
+        .args(["check", "--cwd", &dir.to_string_lossy()])
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(2));
+    let out = String::from_utf8_lossy(&bad.stdout);
+    assert!(out.contains("RUST_PROD_UNWRAP"));
+    assert!(out.contains("What:"));
+    assert!(out.contains("Why :"));
+    assert!(out.contains("Fix :"));
+
+    fs::write(
+        dir.join("src/main.rs"),
+        "fn main() { let _x = Some(1).unwrap_or(0); }\n",
+    )
+    .unwrap();
+    let good = Command::new(bin_path())
+        .args(["check", "--strict", "--cwd", &dir.to_string_lossy()])
+        .output()
+        .unwrap();
+    assert_eq!(
+        good.status.code(),
+        Some(0),
+        "stdout: {}",
+        String::from_utf8_lossy(&good.stdout)
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cli_waive_validation_and_inspect_diff_regression() {
+    let dir = temp_repo("waive-diff");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+    fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+
+    let trivial_short = Command::new(bin_path())
+        .args([
+            "waive",
+            "RUST_PROD_UNWRAP",
+            "--reason",
+            "fix",
+            "--cwd",
+            &dir.to_string_lossy(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(trivial_short.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&trivial_short.stderr).contains("too short"));
+
+    let trivial_placeholder = Command::new(bin_path())
+        .args([
+            "waive",
+            "RUST_PROD_UNWRAP",
+            "--reason",
+            "temporary workaround",
+            "--cwd",
+            &dir.to_string_lossy(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(trivial_placeholder.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&trivial_placeholder.stderr).contains("placeholder"));
+
+    let base_out = Command::new(bin_path())
+        .args([
+            "gate",
+            "--phase",
+            "pre-commit",
+            "--receipt",
+            "base.json",
+            "--cwd",
+            &dir.to_string_lossy(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(base_out.status.code(), Some(0));
+
+    let ok_waive = Command::new(bin_path())
+        .args([
+            "waive",
+            "RUST_CLONE_DENSITY",
+            "--reason",
+            "Parser state cloning retained temporarily until borrow refactor completes",
+            "--cwd",
+            &dir.to_string_lossy(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(ok_waive.status.code(), Some(0));
+
+    let head_out = Command::new(bin_path())
+        .args([
+            "gate",
+            "--phase",
+            "pre-commit",
+            "--skip",
+            "static_audit",
+            "--receipt",
+            "head.json",
+            "--cwd",
+            &dir.to_string_lossy(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(head_out.status.code(), Some(0));
+
+    let diff_out = Command::new(bin_path())
+        .args([
+            "inspect",
+            "--diff",
+            "base.json",
+            "head.json",
+            "--cwd",
+            &dir.to_string_lossy(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(diff_out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&diff_out.stdout).contains("REGRESSION DETECTED"));
+
+    let _ = fs::remove_dir_all(&dir);
+}

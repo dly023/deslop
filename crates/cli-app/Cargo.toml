@@ -1,0 +1,21 @@
+[package]
+name = "cli-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "deslop"
+path = "src/main.rs"
+
+[dependencies]
+core-contract.workspace = true
+core-ratchet.workspace = true
+core-receipt.workspace = true
+core-scanner.workspace = true
+core-runner.workspace = true
+pack-rust.workspace = true
+
+[lints]
+workspace = true

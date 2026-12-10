@@ -1,0 +1,373 @@
+//! Strict zero-dependency CLI argument parser that rejects unknown flags on every subcommand.
+
+use std::path::PathBuf;
+
+use core_contract::types::{Lang, OutputFormat, Phase, StrictMode};
+use core_runner::pack::FailFastMode;
+use core_runner::runner::{ApplyMode, ScanScope};
+
+/// Output encoding for subcommands supporting human text or structured JSON.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CliOutput {
+    /// Human-readable terminal text.
+    Human,
+    /// Structured RFC-8259 JSON.
+    Json,
+}
+
+/// Parsed command ready for execution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    /// Print top-level or subcommand help.
+    Help(Option<String>),
+    /// Check local tools and configuration conflicts (`deslop doctor`).
+    Doctor { root: PathBuf, output: CliOutput },
+    /// Preview or create starter guardrails (`deslop init`).
+    Init {
+        root: PathBuf,
+        apply: ApplyMode,
+        output: CliOutput,
+    },
+    /// Run sub-second static D0 checks (`deslop check`).
+    Check {
+        root: PathBuf,
+        scope: ScanScope,
+        strict: StrictMode,
+        lang: Option<Lang>,
+        format: OutputFormat,
+    },
+    /// Run staged verification (`D0` + `D1`) and emit a receipt (`deslop gate`).
+    Gate {
+        root: PathBuf,
+        phase: Phase,
+        strict: StrictMode,
+        fail_fast: FailFastMode,
+        lang: Option<Lang>,
+        skip: Vec<String>,
+        receipt: Option<String>,
+        output: CliOutput,
+    },
+    /// Read a receipt or diff base vs. head receipts for regressions (`deslop inspect`).
+    Inspect {
+        root: PathBuf,
+        receipt: PathBuf,
+        diff: Option<(PathBuf, PathBuf)>,
+        output: CliOutput,
+    },
+    /// Record an explicit, justified rule waiver (`deslop waive`).
+    Waive {
+        root: PathBuf,
+        rule: String,
+        reason: String,
+        file: Option<String>,
+        expires_on: Option<String>,
+        output: CliOutput,
+    },
+    /// Inspect `Cargo.lock` duplicate crate versions and native TLS crates (`deslop deps`).
+    Deps { root: PathBuf, output: CliOutput },
+    /// Parse `cargo build --timings` HTML and highlight slow duplicate crates (`deslop timings`).
+    Timings {
+        root: PathBuf,
+        file: Option<PathBuf>,
+        output: CliOutput,
+    },
+}
+
+/// Parses raw CLI arguments (excluding argv[0]) into `Command`.
+///
+/// # Errors
+/// Rejects missing arguments or unknown flags with clear instructions pointing to `--help`.
+pub fn parse_args(args: &[String]) -> Result<Command, String> {
+    let Some(first) = args.first().map(String::as_str) else {
+        return Ok(Command::Help(None));
+    };
+    if matches!(first, "-h" | "--help" | "help") {
+        let topic = args.get(1).cloned();
+        return Ok(Command::Help(topic));
+    }
+    let rest = &args[1..];
+    if rest.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
+        return Ok(Command::Help(Some(first.to_string())));
+    }
+
+    match first {
+        "doctor" => parse_doctor(rest),
+        "init" => parse_init(rest),
+        "check" => parse_check(rest),
+        "gate" => parse_gate(rest),
+        "inspect" => parse_inspect(rest),
+        "waive" => parse_waive(rest),
+        "deps" => parse_deps(rest),
+        "timings" => parse_timings(rest),
+        other => Err(format!(
+            "Unknown command '{other}'. Valid commands: doctor, init, check, gate, inspect, waive, deps, timings. Run `deslop --help` to see usage."
+        )),
+    }
+}
+
+fn parse_doctor(args: &[String]) -> Result<Command, String> {
+    let mut root = PathBuf::from(".");
+    let mut output = CliOutput::Human;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--cwd" => root = PathBuf::from(req_val(args, &mut i, "--cwd", "doctor")?),
+            "--json" => output = CliOutput::Json,
+            bad => return Err(unknown_flag("doctor", bad)),
+        }
+        i += 1;
+    }
+    Ok(Command::Doctor { root, output })
+}
+
+fn parse_init(args: &[String]) -> Result<Command, String> {
+    let mut root = PathBuf::from(".");
+    let mut apply = ApplyMode::DryRun;
+    let mut output = CliOutput::Human;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--cwd" => root = PathBuf::from(req_val(args, &mut i, "--cwd", "init")?),
+            "--apply" => apply = ApplyMode::Apply,
+            "--dry-run" => apply = ApplyMode::DryRun,
+            "--json" => output = CliOutput::Json,
+            bad => return Err(unknown_flag("init", bad)),
+        }
+        i += 1;
+    }
+    Ok(Command::Init {
+        root,
+        apply,
+        output,
+    })
+}
+
+fn parse_check(args: &[String]) -> Result<Command, String> {
+    let mut root = PathBuf::from(".");
+    let mut scope = ScanScope::FullRepo;
+    let mut strict = StrictMode::Standard;
+    let mut lang = None;
+    let mut format = OutputFormat::Human;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--cwd" => root = PathBuf::from(req_val(args, &mut i, "--cwd", "check")?),
+            "--changed" => scope = ScanScope::ChangedOnly,
+            "--strict" => strict = StrictMode::Strict,
+            "--json" => format = OutputFormat::Json,
+            "--sarif" => format = OutputFormat::Sarif,
+            "--github" => format = OutputFormat::Github,
+            "--lang" => {
+                let raw = req_val(args, &mut i, "--lang", "check")?;
+                lang = Some(Lang::parse(raw).ok_or_else(|| {
+                    format!("Unknown language '{raw}' for `--lang`. Supported: rust.")
+                })?);
+            }
+            "--format" => {
+                let raw = req_val(args, &mut i, "--format", "check")?;
+                format = match raw.to_ascii_lowercase().as_str() {
+                    "human" => OutputFormat::Human,
+                    "json" => OutputFormat::Json,
+                    "sarif" => OutputFormat::Sarif,
+                    "github" => OutputFormat::Github,
+                    other => {
+                        return Err(format!(
+                            "Unknown output format '{other}' for `--format`. Expected one of: human, json, sarif, github."
+                        ));
+                    }
+                };
+            }
+            bad => return Err(unknown_flag("check", bad)),
+        }
+        i += 1;
+    }
+    Ok(Command::Check {
+        root,
+        scope,
+        strict,
+        lang,
+        format,
+    })
+}
+
+fn parse_gate(args: &[String]) -> Result<Command, String> {
+    let mut root = PathBuf::from(".");
+    let mut phase = Phase::PostBuild;
+    let mut strict = StrictMode::Standard;
+    let mut fail_fast = FailFastMode::RunAll;
+    let mut lang = None;
+    let mut skip = Vec::new();
+    let mut receipt = None;
+    let mut output = CliOutput::Human;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--cwd" => root = PathBuf::from(req_val(args, &mut i, "--cwd", "gate")?),
+            "--phase" => {
+                let raw = req_val(args, &mut i, "--phase", "gate")?;
+                phase = Phase::parse(raw).ok_or_else(|| {
+                    format!("Unknown phase '{raw}' for `--phase`. Expected: pre-commit, post-build, or pre-pr.")
+                })?;
+            }
+            "--strict" => strict = StrictMode::Strict,
+            "--fail-fast" => fail_fast = FailFastMode::StopOnFailure,
+            "--json" => output = CliOutput::Json,
+            "--lang" => {
+                let raw = req_val(args, &mut i, "--lang", "gate")?;
+                lang = Some(Lang::parse(raw).ok_or_else(|| {
+                    format!("Unknown language '{raw}' for `--lang`. Supported: rust.")
+                })?);
+            }
+            "--skip" => {
+                let csv = req_val(args, &mut i, "--skip", "gate")?;
+                for item in csv.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    skip.push(item.to_string());
+                }
+            }
+            "--receipt" => {
+                if let Some(next) = args.get(i + 1)
+                    && !next.starts_with('-')
+                {
+                    i += 1;
+                    receipt = Some(next.clone());
+                } else {
+                    receipt = Some(".deslop/receipt.json".to_string());
+                }
+            }
+            bad => return Err(unknown_flag("gate", bad)),
+        }
+        i += 1;
+    }
+    Ok(Command::Gate {
+        root,
+        phase,
+        strict,
+        fail_fast,
+        lang,
+        skip,
+        receipt,
+        output,
+    })
+}
+
+fn parse_inspect(args: &[String]) -> Result<Command, String> {
+    let mut root = PathBuf::from(".");
+    let mut receipt = PathBuf::from(".deslop/receipt.json");
+    let mut diff: Option<(PathBuf, PathBuf)> = None;
+    let mut output = CliOutput::Human;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--cwd" => root = PathBuf::from(req_val(args, &mut i, "--cwd", "inspect")?),
+            "--json" => output = CliOutput::Json,
+            "--diff" => {
+                let base = PathBuf::from(req_val(args, &mut i, "--diff <base> <head>", "inspect")?);
+                let head = PathBuf::from(req_val(args, &mut i, "--diff <base> <head>", "inspect")?);
+                diff = Some((base, head));
+            }
+            arg if !arg.starts_with('-') => receipt = PathBuf::from(arg),
+            bad => return Err(unknown_flag("inspect", bad)),
+        }
+        i += 1;
+    }
+    Ok(Command::Inspect {
+        root,
+        receipt,
+        diff,
+        output,
+    })
+}
+
+fn parse_waive(args: &[String]) -> Result<Command, String> {
+    let mut root = PathBuf::from(".");
+    let mut rule: Option<String> = None;
+    let mut reason: Option<String> = None;
+    let mut file: Option<String> = None;
+    let mut expires_on: Option<String> = None;
+    let mut output = CliOutput::Human;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--cwd" => root = PathBuf::from(req_val(args, &mut i, "--cwd", "waive")?),
+            "--reason" => reason = Some(req_val(args, &mut i, "--reason", "waive")?.to_string()),
+            "--file" => file = Some(req_val(args, &mut i, "--file", "waive")?.to_string()),
+            "--expires" => {
+                expires_on = Some(req_val(args, &mut i, "--expires", "waive")?.to_string());
+            }
+            "--json" => output = CliOutput::Json,
+            arg if !arg.starts_with('-') && rule.is_none() => rule = Some(arg.to_string()),
+            bad => return Err(unknown_flag("waive", bad)),
+        }
+        i += 1;
+    }
+    let rule_id = rule.ok_or_else(|| {
+        "Missing <RULE_ID>. Usage: `deslop waive <RULE_ID> --reason \"<explanation >= 12 chars>\"`. Run `deslop waive --help` for examples."
+            .to_string()
+    })?;
+    let reason_text = reason.ok_or_else(|| {
+        "Missing `--reason`. You must explain the invariant or constraint justifying this waiver (for example: `--reason \"Verified non-empty by parser invariant above\"`)."
+            .to_string()
+    })?;
+    Ok(Command::Waive {
+        root,
+        rule: rule_id,
+        reason: reason_text,
+        file,
+        expires_on,
+        output,
+    })
+}
+
+fn parse_deps(args: &[String]) -> Result<Command, String> {
+    let mut root = PathBuf::from(".");
+    let mut output = CliOutput::Human;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--cwd" => root = PathBuf::from(req_val(args, &mut i, "--cwd", "deps")?),
+            "--json" => output = CliOutput::Json,
+            bad => return Err(unknown_flag("deps", bad)),
+        }
+        i += 1;
+    }
+    Ok(Command::Deps { root, output })
+}
+
+fn parse_timings(args: &[String]) -> Result<Command, String> {
+    let mut root = PathBuf::from(".");
+    let mut file: Option<PathBuf> = None;
+    let mut output = CliOutput::Human;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--cwd" => root = PathBuf::from(req_val(args, &mut i, "--cwd", "timings")?),
+            "--file" => file = Some(PathBuf::from(req_val(args, &mut i, "--file", "timings")?)),
+            "--json" => output = CliOutput::Json,
+            bad => return Err(unknown_flag("timings", bad)),
+        }
+        i += 1;
+    }
+    Ok(Command::Timings { root, file, output })
+}
+
+fn req_val<'a>(
+    args: &'a [String],
+    idx: &mut usize,
+    flag: &str,
+    subcmd: &str,
+) -> Result<&'a str, String> {
+    let next_idx = *idx + 1;
+    let val = args.get(next_idx).ok_or_else(|| {
+        format!(
+            "Option `{flag}` requires a value. Run `deslop {subcmd} --help` to see expected arguments."
+        )
+    })?;
+    *idx = next_idx;
+    Ok(val.as_str())
+}
+
+fn unknown_flag(subcmd: &str, flag: &str) -> String {
+    format!(
+        "Unknown option `{flag}` for `deslop {subcmd}`. Run `deslop {subcmd} --help` to see valid options."
+    )
+}
