@@ -46,40 +46,50 @@ pub fn scan_rust_sources(root: &Path, files: &[ScannedFile]) -> Vec<Finding> {
     out
 }
 
-/// Counts production `#[allow]`, `unsafe`, `extern`, and inline assembly metrics.
+/// Counts production `#[allow]`, `unsafe`, `extern`, and inline assembly metrics in parallel.
 #[must_use]
 pub fn collect_rust_assumptions(files: &[ScannedFile]) -> CodeAssumptions {
+    files
+        .par_iter()
+        .filter(|file| {
+            file.lang == Lang::Rust && !file.is_manifest && file.scope == FileScope::Production
+        })
+        .filter_map(|file| read_file_text(file).map(count_file_assumptions))
+        .reduce(CodeAssumptions::default, merge_assumptions)
+}
+
+fn count_file_assumptions(raw: &str) -> CodeAssumptions {
     let mut assumptions = CodeAssumptions::default();
-    for file in files {
-        if file.lang != Lang::Rust || file.is_manifest || file.scope != FileScope::Production {
+    for line in strip_rust_with_ast(raw) {
+        if line.in_test {
             continue;
         }
-        let Some(raw) = read_file_text(file) else {
-            continue;
-        };
-        for line in strip_rust_with_ast(raw) {
-            if line.in_test {
-                continue;
-            }
-            let trimmed = line.code.trim();
-            if trimmed.starts_with("#[allow(") || trimmed.starts_with("#![allow(") {
-                assumptions.allow_attributes += 1;
-            }
-            if has_unsafe_token(trimmed) {
-                assumptions.unsafe_blocks += 1;
-            }
-            if has_word(trimmed, "extern") && trimmed.contains('"') {
-                assumptions.ffi_externs += 1;
-            }
-            if has_macro_call(trimmed, "asm")
-                || has_macro_call(trimmed, "naked_asm")
-                || has_macro_call(trimmed, "global_asm")
-            {
-                assumptions.inline_asm += 1;
-            }
+        let trimmed = line.code.trim();
+        if trimmed.starts_with("#[allow(") || trimmed.starts_with("#![allow(") {
+            assumptions.allow_attributes += 1;
+        }
+        if has_unsafe_token(trimmed) {
+            assumptions.unsafe_blocks += 1;
+        }
+        if has_word(trimmed, "extern") && trimmed.contains('"') {
+            assumptions.ffi_externs += 1;
+        }
+        if has_macro_call(trimmed, "asm")
+            || has_macro_call(trimmed, "naked_asm")
+            || has_macro_call(trimmed, "global_asm")
+        {
+            assumptions.inline_asm += 1;
         }
     }
     assumptions
+}
+
+fn merge_assumptions(mut a: CodeAssumptions, b: CodeAssumptions) -> CodeAssumptions {
+    a.allow_attributes = a.allow_attributes.saturating_add(b.allow_attributes);
+    a.unsafe_blocks = a.unsafe_blocks.saturating_add(b.unsafe_blocks);
+    a.ffi_externs = a.ffi_externs.saturating_add(b.ffi_externs);
+    a.inline_asm = a.inline_asm.saturating_add(b.inline_asm);
+    a
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
