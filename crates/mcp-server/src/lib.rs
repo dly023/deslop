@@ -15,6 +15,83 @@ use crate::tools::execute_tool;
 
 const PROTOCOL_DEFAULT: &str = "2024-11-05";
 const PROTOCOL_2025: &str = "2025-06-18";
+const MAX_MCP_FRAME_BYTES: usize = 4 * 1024 * 1024;
+
+/// Runs the line-delimited JSON-RPC 2.0 server over `reader` and `writer` until EOF.
+///
+/// # Errors
+/// Returns a clear error message if I/O fails unexpectedly.
+pub fn run_server<R: BufRead, W: Write>(
+    mut reader: R,
+    mut writer: W,
+    cli_helps: &[(&str, &str)],
+) -> Result<(), String> {
+    let mut frame_buf = Vec::new();
+    let mut oversize = false;
+
+    loop {
+        let available = reader
+            .fill_buf()
+            .map_err(|err| format!("Failed reading MCP stdin frame: {err}."))?;
+        if available.is_empty() {
+            if oversize {
+                let err_line = error_response(
+                    Value::Null,
+                    -32600,
+                    "MCP frame exceeds 4 MiB; split the request or send smaller arguments.",
+                );
+                if !write_mcp_line(&mut writer, &err_line)? {
+                    return Ok(());
+                }
+            } else if !frame_buf.is_empty() && !dispatch_frame(&frame_buf, &mut writer, cli_helps)?
+            {
+                return Ok(());
+            }
+            return Ok(());
+        }
+
+        let (consume_len, hit_newline) = match available.iter().position(|&b| b == b'\n') {
+            Some(nl) => (nl + 1, true),
+            None => (available.len(), false),
+        };
+        let payload_len = if hit_newline {
+            consume_len - 1
+        } else {
+            consume_len
+        };
+
+        if !oversize {
+            if frame_buf.len().saturating_add(payload_len) > MAX_MCP_FRAME_BYTES {
+                oversize = true;
+                frame_buf.clear();
+            } else {
+                frame_buf.extend_from_slice(&available[..payload_len]);
+            }
+        }
+        reader.consume(consume_len);
+
+        if hit_newline {
+            if oversize {
+                oversize = false;
+                frame_buf.clear();
+                let err_line = error_response(
+                    Value::Null,
+                    -32600,
+                    "MCP frame exceeds 4 MiB; split the request or send smaller arguments.",
+                );
+                if !write_mcp_line(&mut writer, &err_line)? {
+                    return Ok(());
+                }
+            } else {
+                let keep_going = dispatch_frame(&frame_buf, &mut writer, cli_helps)?;
+                frame_buf.clear();
+                if !keep_going {
+                    return Ok(());
+                }
+            }
+        }
+    }
+}
 
 /// Runs the line-delimited JSON-RPC 2.0 server over stdin/stdout until EOF.
 ///
@@ -23,29 +100,45 @@ const PROTOCOL_2025: &str = "2025-06-18";
 pub fn run_stdio_server(cli_helps: &[(&str, &str)]) -> Result<(), String> {
     let stdin = io::stdin();
     let stdout = io::stdout();
-    let mut out = stdout.lock();
+    run_server(stdin.lock(), stdout.lock(), cli_helps)
+}
 
-    for line_res in stdin.lock().lines() {
-        let line = line_res.map_err(|err| format!("Failed reading MCP stdin line: {err}."))?;
-        if line.trim().is_empty() {
-            continue;
+fn dispatch_frame<W: Write>(
+    raw_bytes: &[u8],
+    writer: &mut W,
+    cli_helps: &[(&str, &str)],
+) -> Result<bool, String> {
+    let trimmed_bytes = raw_bytes.strip_suffix(b"\r").unwrap_or(raw_bytes);
+    let line = match std::str::from_utf8(trimmed_bytes) {
+        Ok(s) => s,
+        Err(_) => {
+            let err_line = error_response(Value::Null, -32700, "MCP frame is not valid UTF-8.");
+            return write_mcp_line(writer, &err_line);
         }
-        if let Some(reply) = handle_jsonrpc_line(&line, cli_helps) {
-            if let Err(err) = writeln!(out, "{reply}") {
-                if err.kind() == io::ErrorKind::BrokenPipe {
-                    return Ok(());
-                }
-                return Err(format!("Failed writing MCP stdout response: {err}."));
-            }
-            if let Err(err) = out.flush() {
-                if err.kind() == io::ErrorKind::BrokenPipe {
-                    return Ok(());
-                }
-                return Err(format!("Failed flushing MCP stdout response: {err}."));
-            }
-        }
+    };
+    if line.trim().is_empty() {
+        return Ok(true);
     }
-    Ok(())
+    if let Some(reply) = handle_jsonrpc_line(line, cli_helps) {
+        return write_mcp_line(writer, &reply);
+    }
+    Ok(true)
+}
+
+fn write_mcp_line<W: Write>(writer: &mut W, line: &str) -> Result<bool, String> {
+    if let Err(err) = writeln!(writer, "{line}") {
+        if err.kind() == io::ErrorKind::BrokenPipe {
+            return Ok(false);
+        }
+        return Err(format!("Failed writing MCP stdout response: {err}."));
+    }
+    if let Err(err) = writer.flush() {
+        if err.kind() == io::ErrorKind::BrokenPipe {
+            return Ok(false);
+        }
+        return Err(format!("Failed flushing MCP stdout response: {err}."));
+    }
+    Ok(true)
 }
 
 /// Processes one JSON-RPC 2.0 request or notification line, returning `None` for notifications.

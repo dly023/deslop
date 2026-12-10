@@ -5,6 +5,7 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 const MAX_PIPE_BYTES: usize = 8 * 1024 * 1024;
@@ -171,8 +172,25 @@ pub fn run_command_bounded_env(
 
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
-    let stdout_handle = std::thread::spawn(move || read_pipe_bounded(stdout_pipe));
-    let stderr_handle = std::thread::spawn(move || read_pipe_bounded(stderr_pipe));
+    let stdout_buf = Arc::new(Mutex::new(Vec::new()));
+    let stderr_buf = Arc::new(Mutex::new(Vec::new()));
+    let (stdout_tx, stdout_rx) = mpsc::sync_channel(1);
+    let (stderr_tx, stderr_rx) = mpsc::sync_channel(1);
+
+    let stdout_shared = Arc::clone(&stdout_buf);
+    let stdout_handle = std::thread::spawn(move || {
+        read_pipe_bounded(stdout_pipe, &stdout_shared);
+        if stdout_tx.send(()).is_err() {
+            // Receiver already timed out; partial buffer snapshot was taken.
+        }
+    });
+    let stderr_shared = Arc::clone(&stderr_buf);
+    let stderr_handle = std::thread::spawn(move || {
+        read_pipe_bounded(stderr_pipe, &stderr_shared);
+        if stderr_tx.send(()).is_err() {
+            // Receiver already timed out; partial buffer snapshot was taken.
+        }
+    });
 
     let deadline = Duration::from_millis(timeout_ms);
     let mut timed_out = false;
@@ -195,16 +213,18 @@ pub fn run_command_bounded_env(
         }
     };
 
-    let stdout = if timed_out {
-        String::new()
+    if timed_out {
+        let _ = stdout_rx.recv_timeout(Duration::from_millis(500));
+        let _ = stderr_rx.recv_timeout(Duration::from_millis(500));
     } else {
-        stdout_handle.join().unwrap_or_default()
-    };
-    let stderr = if timed_out {
-        String::new()
-    } else {
-        stderr_handle.join().unwrap_or_default()
-    };
+        let _ = stdout_rx.recv();
+        let _ = stderr_rx.recv();
+        let _ = stdout_handle.join();
+        let _ = stderr_handle.join();
+    }
+
+    let stdout = snapshot_pipe_bytes(&stdout_buf);
+    let stderr = snapshot_pipe_bytes(&stderr_buf);
     let duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok(CommandOutput {
         exit_code: status.and_then(|s| s.code()),
@@ -215,16 +235,39 @@ pub fn run_command_bounded_env(
     })
 }
 
-fn read_pipe_bounded<R: Read>(pipe: Option<R>) -> String {
-    let Some(reader) = pipe else {
-        return String::new();
+fn read_pipe_bounded<R: Read>(pipe: Option<R>, out: &Arc<Mutex<Vec<u8>>>) {
+    let Some(mut reader) = pipe else {
+        return;
     };
-    let mut limited = reader.take(u64::try_from(MAX_PIPE_BYTES).unwrap_or(u64::MAX));
-    let mut buf = Vec::new();
-    if limited.read_to_end(&mut buf).is_err() {
-        return String::new();
+    let mut chunk = [0u8; 64 * 1024];
+    let mut skip_lock = false;
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                if skip_lock {
+                    continue;
+                }
+                if let Ok(mut buf) = out.lock() {
+                    if buf.len() < MAX_PIPE_BYTES {
+                        let room = MAX_PIPE_BYTES - buf.len();
+                        buf.extend_from_slice(&chunk[..n.min(room)]);
+                    }
+                } else {
+                    skip_lock = true;
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
     }
-    String::from_utf8_lossy(&buf).into_owned()
+}
+
+fn snapshot_pipe_bytes(out: &Arc<Mutex<Vec<u8>>>) -> String {
+    match out.lock() {
+        Ok(guard) => String::from_utf8_lossy(&guard).into_owned(),
+        Err(_) => String::new(),
+    }
 }
 
 /// Checks whether an external binary is discoverable on `PATH` using `--version` or `which`.
@@ -281,5 +324,31 @@ mod tests {
             Some("src/lib.rs".to_string())
         );
         assert_eq!(normalize_rel_path(root, Path::new("../etc/passwd")), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn command_drains_over_8mib_without_sigpipe_and_captures_partial_on_timeout() {
+        let big = run_command_bounded(
+            "sh",
+            &["-c", "yes a | head -c 9437184"],
+            Path::new("."),
+            10_000,
+        )
+        .unwrap();
+        assert_eq!(big.exit_code, Some(0));
+        assert!(!big.timed_out);
+        assert_eq!(big.stdout.len(), 8 * 1024 * 1024);
+
+        let partial =
+            run_command_bounded("sh", &["-c", "echo partial; sleep 5"], Path::new("."), 300)
+                .unwrap();
+        assert!(partial.timed_out);
+        assert!(
+            partial.stdout.contains("partial"),
+            "expected partial stdout, got: {:?}",
+            partial.stdout
+        );
+        assert!(partial.duration_ms < 2500);
     }
 }

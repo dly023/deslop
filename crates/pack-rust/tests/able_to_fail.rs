@@ -342,3 +342,56 @@ fn all_36_rust_rules_prove_able_to_fail_and_pass_clean() {
         );
     }
 }
+
+#[test]
+fn nested_test_attribute_inside_cfg_test_does_not_trigger_prod_unwrap() {
+    let src = "#[cfg(test)]\nmod tests {\n    #[test]\n    fn a() {}\n    fn helper() { None::<i32>.unwrap(); }\n}\n";
+    let hits = scan_fixture(&[("src/lib.rs", src)]).unwrap();
+    assert!(
+        !hits.iter().any(|f| f.rule_id == "RUST_PROD_UNWRAP"),
+        "unexpected RUST_PROD_UNWRAP inside #[cfg(test)]: {hits:?}"
+    );
+}
+
+#[test]
+fn blocking_in_async_catches_imported_std_fs_and_allows_tokio_fs() {
+    let bad = "use std::fs;\nasync fn f() { let _ = fs::read_to_string(\"a\"); }\n";
+    let bad_hits = scan_fixture(&[("src/lib.rs", bad)]).unwrap();
+    assert!(
+        bad_hits
+            .iter()
+            .any(|f| f.rule_id == "RUST_BLOCKING_IN_ASYNC"),
+        "expected RUST_BLOCKING_IN_ASYNC for imported std::fs: {bad_hits:?}"
+    );
+
+    let good = "use tokio::fs;\nasync fn f() { let _ = tokio::fs::read_to_string(\"a\"); }\n";
+    let good_hits = scan_fixture(&[("src/lib.rs", good)]).unwrap();
+    assert!(
+        !good_hits
+            .iter()
+            .any(|f| f.rule_id == "RUST_BLOCKING_IN_ASYNC"),
+        "unexpected RUST_BLOCKING_IN_ASYNC for tokio::fs: {good_hits:?}"
+    );
+}
+
+#[test]
+fn sqlite_deferred_tx_ignores_non_rusqlite_transaction_methods() {
+    let clean = "fn f(db: &OtherDb) { let _tx = db.transaction(); }\n";
+    let clean_hits = scan_fixture(&[("src/lib.rs", clean)]).unwrap();
+    assert!(
+        !clean_hits
+            .iter()
+            .any(|f| f.rule_id == "RUST_SQLITE_DEFERRED_TX"),
+        "unexpected RUST_SQLITE_DEFERRED_TX on non-rusqlite .transaction(): {clean_hits:?}"
+    );
+
+    let bad =
+        "use rusqlite::Connection;\nfn f(conn: &Connection) { let _tx = conn.transaction(); }\n";
+    let bad_hits = scan_fixture(&[("src/lib.rs", bad)]).unwrap();
+    assert!(
+        bad_hits
+            .iter()
+            .any(|f| f.rule_id == "RUST_SQLITE_DEFERRED_TX"),
+        "expected RUST_SQLITE_DEFERRED_TX on rusqlite .transaction(): {bad_hits:?}"
+    );
+}

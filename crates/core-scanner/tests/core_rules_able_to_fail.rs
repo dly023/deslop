@@ -10,7 +10,12 @@ use core_scanner::walker::new_scanned_file;
 
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
-fn scan_single_rust(rel: &str, body: &str, max_lines: usize) -> Result<CoreScanOutput, String> {
+fn scan_single_file(
+    rel: &str,
+    body: &str,
+    lang: Lang,
+    max_lines: usize,
+) -> Result<CoreScanOutput, String> {
     let id = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("deslop-core-int-{}-{id}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -19,7 +24,7 @@ fn scan_single_rust(rel: &str, body: &str, max_lines: usize) -> Result<CoreScanO
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     fs::write(&full, body).map_err(|e| e.to_string())?;
-    let file = new_scanned_file(rel.to_string(), full, Lang::Rust, FileScope::Production);
+    let file = new_scanned_file(rel.to_string(), full, lang, FileScope::Production);
     let cfg = RepoConfig {
         max_prod_file_lines: max_lines,
         ..RepoConfig::default()
@@ -27,6 +32,10 @@ fn scan_single_rust(rel: &str, body: &str, max_lines: usize) -> Result<CoreScanO
     let out = scan_core(&dir, &[file], &cfg);
     let _ = fs::remove_dir_all(&dir);
     Ok(out)
+}
+
+fn scan_single_rust(rel: &str, body: &str, max_lines: usize) -> Result<CoreScanOutput, String> {
+    scan_single_file(rel, body, Lang::Rust, max_lines)
 }
 
 #[test]
@@ -91,4 +100,15 @@ fn core_rules_catalog_has_self_explanatory_copy() {
         assert!(spec.why.len() >= 16, "short why for {}", spec.id);
         assert!(spec.fix.len() >= 16, "short fix for {}", spec.id);
     }
+}
+
+#[test]
+fn core_large_file_ignores_agnostic_non_source_files() {
+    let long_readme = "documentation line\n".repeat(600);
+    let out = scan_single_file("README.md", &long_readme, Lang::Agnostic, 500).unwrap();
+    assert!(
+        !out.findings.iter().any(|f| f.rule_id == "CORE_LARGE_FILE"),
+        "expected no CORE_LARGE_FILE on README.md, got {:?}",
+        out.findings
+    );
 }

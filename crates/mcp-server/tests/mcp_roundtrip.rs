@@ -1,10 +1,11 @@
 //! Protocol round-trip integration tests for the zero-dep stdio JSON-RPC 2.0 MCP server.
 
 use std::fs;
+use std::io::Cursor;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use core_contract::json::{Value, parse_json};
-use mcp_server::handle_jsonrpc_line;
+use mcp_server::{handle_jsonrpc_line, run_server};
 
 static MCP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -254,4 +255,24 @@ fn mcp_initialize_tools_list_check_review_and_unknown_method() {
     assert!(waive_refused.contains("human-only"));
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mcp_run_server_rejects_oversize_frame_and_recovers_for_next_request() {
+    let helps = &[("root", "usage help text")];
+    let mut input = vec![b'x'; 4 * 1024 * 1024 + 64];
+    input.push(b'\n');
+    input.extend_from_slice(br#"{"jsonrpc":"2.0","id":99,"method":"ping"}"#);
+    input.push(b'\n');
+
+    let mut output = Vec::new();
+    run_server(Cursor::new(input), &mut output, helps).unwrap();
+
+    let text = String::from_utf8(output).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "expected 2 response lines, got: {lines:?}");
+    assert!(lines[0].contains("-32600"), "got: {}", lines[0]);
+    assert!(lines[0].contains("4 MiB"), "got: {}", lines[0]);
+    let ok = parse_json(lines[1]).unwrap();
+    assert!(ok.as_object().unwrap().contains_key("result"));
 }

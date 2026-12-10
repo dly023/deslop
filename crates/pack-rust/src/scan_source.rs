@@ -13,7 +13,7 @@ use crate::scan_checks::{
 };
 use crate::scan_idioms::{
     has_borrowed_owned_param, has_deny_warnings_attr, has_mem_forget, has_poison_into_inner,
-    has_unjustified_ignore_test, is_non_prelude_glob_import,
+    has_unjustified_ignore_test, is_blocking_call, is_non_prelude_glob_import,
 };
 use crate::strip::{has_macro_call, has_method_call, strip_rust_file};
 
@@ -199,7 +199,7 @@ fn scan_single_rust_file(root: &Path, file: &ScannedFile) -> Vec<Finding> {
             ));
         }
 
-        if line.in_async_fn && (code.contains("std::thread::sleep") || code.contains("std::fs::")) {
+        if line.in_async_fn && is_blocking_call(code, &full_code) {
             findings.push(make_finding(
                 "RUST_BLOCKING_IN_ASYNC",
                 file,
@@ -238,7 +238,9 @@ fn scan_single_rust_file(root: &Path, file: &ScannedFile) -> Vec<Finding> {
             deflate_line = Some((line_no, raw_line.to_string()));
         }
 
-        if (has_method_call(code, "transaction") && !code.contains(".await"))
+        if (has_method_call(code, "transaction")
+            && !code.contains(".await")
+            && full_code.contains("rusqlite"))
             || has_sql_begin_deferred(raw_line)
         {
             findings.push(make_finding(

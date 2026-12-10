@@ -92,6 +92,36 @@ pub(crate) fn has_mem_forget(code: &str) -> bool {
     code.contains("mem::forget(")
 }
 
+/// Returns true when `code` performs blocking `std::fs` or `std::thread::sleep` I/O,
+/// including via `use std::fs;` / `use std::thread;` imports in the file.
+#[must_use]
+pub(crate) fn is_blocking_call(code: &str, full_code: &str) -> bool {
+    if code.contains("std::fs::") || code.contains("std::thread::sleep(") {
+        return true;
+    }
+    if full_code.contains("use std::fs") && has_unqualified_module_call(code, "fs::") {
+        return true;
+    }
+    full_code.contains("use std::thread") && code.contains("thread::sleep(")
+}
+
+fn has_unqualified_module_call(code: &str, prefix: &str) -> bool {
+    let bytes = code.as_bytes();
+    let mut from = 0usize;
+    while let Some(rel) = code[from..].find(prefix) {
+        let start = from + rel;
+        let preceded_by_ident_or_colon = start > 0
+            && (bytes[start - 1].is_ascii_alphanumeric()
+                || bytes[start - 1] == b'_'
+                || bytes[start - 1] == b':');
+        if !preceded_by_ident_or_colon {
+            return true;
+        }
+        from = start + prefix.len();
+    }
+    false
+}
+
 /// Returns true when a test uses bare `#[ignore]` or `#[ignore = "<trivial>"]`.
 #[must_use]
 pub(crate) fn has_unjustified_ignore_test(raw_line: &str, stripped_code: &str) -> bool {

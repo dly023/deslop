@@ -134,6 +134,7 @@ pub fn scan_core(root: &Path, files: &[ScannedFile], config: &RepoConfig) -> Cor
         if !disabled.contains("CORE_LARGE_FILE")
             && file.scope == FileScope::Production
             && !file.is_manifest
+            && file.lang != Lang::Agnostic
             && lines.len() > config.max_prod_file_lines
         {
             out.findings.push(Finding {

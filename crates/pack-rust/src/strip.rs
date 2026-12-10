@@ -47,7 +47,7 @@ pub fn strip_rust_file(source: &str) -> Vec<StrippedLine> {
         let line_opens = count_char(&code, '{');
         let line_closes = count_char(&code, '}');
 
-        if is_test_attribute(trimmed) {
+        if is_test_attribute(trimmed) && test_depth.is_none() {
             pending_test = true;
         }
         let mut line_in_test = test_depth.is_some();
@@ -376,5 +376,26 @@ mod tests {
         assert!(!joined.contains("unwrap"));
         assert!(!joined.contains("panic"));
         assert!(stripped.iter().any(|l| l.in_test));
+    }
+
+    #[test]
+    fn nested_test_attribute_inside_cfg_test_preserves_mod_test_scope() {
+        let src = r#"
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a() {}
+    fn helper() { None::<i32>.unwrap(); }
+}
+"#;
+        let lines = strip_rust_file(src);
+        let helper_line = lines
+            .iter()
+            .find(|l| l.code.contains("fn helper"))
+            .expect("helper line present");
+        assert!(
+            helper_line.in_test,
+            "helper inside #[cfg(test)] mod tests after #[test] fn a() must keep in_test == true"
+        );
     }
 }

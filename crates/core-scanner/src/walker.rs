@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -55,11 +56,28 @@ pub fn new_scanned_file(
     }
 }
 
+const MAX_SOURCE_READ_BYTES: usize = 16 * 1024 * 1024;
+const MAX_AGNOSTIC_READ_BYTES: usize = 2 * 1024 * 1024;
+
 /// Reads and caches UTF-8 source text once per file across all core and pack scanners.
 #[must_use]
 pub fn read_file_text(file: &ScannedFile) -> Option<&str> {
     file.cached_text
-        .get_or_init(|| fs::read_to_string(&file.abs_path).ok())
+        .get_or_init(|| {
+            let cap = if file.lang == Lang::Agnostic {
+                MAX_AGNOSTIC_READ_BYTES
+            } else {
+                MAX_SOURCE_READ_BYTES
+            };
+            let handle = fs::File::open(&file.abs_path).ok()?;
+            let limit = u64::try_from(cap.saturating_add(1)).unwrap_or(u64::MAX);
+            let mut buf = Vec::new();
+            handle.take(limit).read_to_end(&mut buf).ok()?;
+            if buf.len() > cap {
+                return None;
+            }
+            String::from_utf8(buf).ok()
+        })
         .as_deref()
 }
 
@@ -146,28 +164,35 @@ pub fn git_head_and_dirty(root: &Path) -> (Option<String>, bool) {
     (head, dirty)
 }
 
-/// Returns set of workspace-relative paths modified or untracked according to `git status --porcelain`.
+/// Returns set of workspace-relative paths modified or untracked according to `git status --porcelain=v1 -z`.
 #[must_use]
 pub fn git_changed_files(root: &Path) -> Option<BTreeSet<String>> {
-    let out = run_command_bounded("git", &["status", "--porcelain"], root, 3_000).ok()?;
+    let out = run_command_bounded("git", &["status", "--porcelain=v1", "-z"], root, 3_000).ok()?;
     if out.exit_code != Some(0) {
         return None;
     }
+    Some(parse_porcelain_z(&out.stdout))
+}
+
+/// Parses NUL-delimited `git status --porcelain=v1 -z` output into normalized POSIX paths.
+#[must_use]
+pub fn parse_porcelain_z(stdout: &str) -> BTreeSet<String> {
     let mut set = BTreeSet::new();
-    for line in out.stdout.lines() {
-        if line.len() < 4 {
+    let mut tokens = stdout.split('\0');
+    while let Some(entry) = tokens.next() {
+        if entry.len() < 4 || entry.as_bytes().get(2) != Some(&b' ') {
             continue;
         }
-        let raw_path = line[3..].trim();
-        let target = raw_path
-            .rsplit_once(" -> ")
-            .map_or(raw_path, |(_, rhs)| rhs)
-            .trim_matches('"');
-        if !target.is_empty() {
-            set.insert(target.replace('\\', "/"));
+        let xy = &entry[..2];
+        let path = &entry[3..];
+        if xy.contains('R') || xy.contains('C') {
+            let _ = tokens.next();
+        }
+        if !path.is_empty() {
+            set.insert(path.replace('\\', "/"));
         }
     }
-    Some(set)
+    set
 }
 
 fn should_skip_dir(name: &str, rel: &str, config: &RepoConfig, gitignore: &[String]) -> bool {
@@ -298,5 +323,45 @@ mod tests {
             classify_scope("benches/parse.rs", "parse.rs"),
             FileScope::Bench
         );
+    }
+
+    #[test]
+    fn parse_porcelain_z_handles_renames_spaces_and_unicode() {
+        let raw = "R  dir with spaces/新文件.rs\0old/旧.rs\0 M crates/a/b.rs\0?? un tracked/c.rs\0";
+        let paths = parse_porcelain_z(raw);
+        assert!(paths.contains("dir with spaces/新文件.rs"));
+        assert!(!paths.contains("old/旧.rs"));
+        assert!(paths.contains("crates/a/b.rs"));
+        assert!(paths.contains("un tracked/c.rs"));
+        assert_eq!(paths.len(), 3);
+    }
+
+    #[test]
+    fn read_file_text_rejects_oversized_agnostic_files_and_accepts_rust() {
+        let dir = std::env::temp_dir().join(format!("deslop-walker-cap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let big_path = dir.join("big.txt");
+        fs::write(&big_path, vec![b'a'; 3 * 1024 * 1024]).unwrap();
+        let big = new_scanned_file(
+            "big.txt".to_string(),
+            big_path,
+            Lang::Agnostic,
+            FileScope::Production,
+        );
+        assert!(read_file_text(&big).is_none());
+
+        let small_path = dir.join("lib.rs");
+        fs::write(&small_path, "pub fn ok() {}\n").unwrap();
+        let small = new_scanned_file(
+            "lib.rs".to_string(),
+            small_path,
+            Lang::Rust,
+            FileScope::Production,
+        );
+        assert_eq!(read_file_text(&small), Some("pub fn ok() {}\n"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
