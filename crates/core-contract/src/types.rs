@@ -347,6 +347,10 @@ pub struct RepoConfig {
     pub exclude_dirs: Vec<String>,
     /// Explicitly disabled rule IDs.
     pub disabled_rules: Vec<String>,
+    /// Protocol struct names requiring exhaustive destructuring in wire checks.
+    pub wire_dto_types: Vec<String>,
+    /// Relative directories permitted to issue raw backend transport calls.
+    pub wire_client_dirs: Vec<String>,
 }
 
 impl Default for RepoConfig {
@@ -357,6 +361,8 @@ impl Default for RepoConfig {
             layer_order: Vec::new(),
             exclude_dirs: Vec::new(),
             disabled_rules: Vec::new(),
+            wire_dto_types: Vec::new(),
+            wire_client_dirs: Vec::new(),
         }
     }
 }

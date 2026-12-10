@@ -80,9 +80,11 @@ pub(crate) fn parse_repo_config(raw: &str) -> Result<RepoConfig, String> {
             "layer_order" => cfg.layer_order = parse_str_array(val, start_line, key)?,
             "exclude_dirs" => cfg.exclude_dirs = parse_str_array(val, start_line, key)?,
             "disabled_rules" => cfg.disabled_rules = parse_str_array(val, start_line, key)?,
+            "wire_dto_types" => cfg.wire_dto_types = parse_str_array(val, start_line, key)?,
+            "wire_client_dirs" => cfg.wire_client_dirs = parse_str_array(val, start_line, key)?,
             other => {
                 return Err(format!(
-                    "Invalid deslop.toml at line {start_line}: unknown key `{other}`. Allowed keys: languages, max_prod_file_lines, layer_order, exclude_dirs, disabled_rules."
+                    "Invalid deslop.toml at line {start_line}: unknown key `{other}`. Allowed keys: languages, max_prod_file_lines, layer_order, exclude_dirs, disabled_rules, wire_dto_types, wire_client_dirs."
                 ));
             }
         }

@@ -34,3 +34,6 @@ core-receipt = { path = "crates/core-receipt" }
 core-scanner = { path = "crates/core-scanner" }
 core-runner = { path = "crates/core-runner" }
 pack-rust = { path = "crates/pack-rust" }
+pack-go = { path = "crates/pack-go" }
+pack-ts = { path = "crates/pack-ts" }
+pack-wire = { path = "crates/pack-wire" }
