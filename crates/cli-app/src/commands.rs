@@ -17,9 +17,12 @@ use core_runner::pack::{LanguagePack, ProbeLevel};
 use core_runner::runner::{
     ApplyMode, CheckOptions, GateOptions, ScanScope, run_check, run_doctor, run_gate, run_init,
 };
+use pack_go::GoPack;
 use pack_rust::RustPack;
 use pack_rust::deps::analyze_cargo_lock;
 use pack_rust::timings::analyze_build_timings;
+use pack_ts::TypeScriptPack;
+use pack_wire::WirePack;
 
 use crate::args::{CliOutput, Command, parse_args};
 use crate::help::help_text;
@@ -36,7 +39,10 @@ pub fn dispatch(raw_args: &[String]) -> i32 {
     };
 
     let rust_pack = RustPack;
-    let packs: [&dyn LanguagePack; 1] = [&rust_pack];
+    let go_pack = GoPack;
+    let ts_pack = TypeScriptPack;
+    let wire_pack = WirePack;
+    let packs: [&dyn LanguagePack; 4] = [&rust_pack, &go_pack, &ts_pack, &wire_pack];
 
     match cmd {
         Command::Help(topic) => {
@@ -263,39 +269,17 @@ fn handle_inspect(
     output: CliOutput,
 ) -> i32 {
     if let Some((base_rel, head_rel)) = diff {
-        let base_path = root.join(base_rel);
-        let head_path = root.join(head_rel);
-        let base_raw = match fs::read_to_string(&base_path) {
-            Ok(s) => s,
-            Err(e) => {
-                write_err(&format!(
-                    "Could not read base receipt '{}': {e}.\n",
-                    base_path.display()
-                ));
-                return 1;
-            }
-        };
-        let head_raw = match fs::read_to_string(&head_path) {
-            Ok(s) => s,
-            Err(e) => {
-                write_err(&format!(
-                    "Could not read head receipt '{}': {e}.\n",
-                    head_path.display()
-                ));
-                return 1;
-            }
-        };
-        let base = match receipt_from_json(&base_raw) {
+        let base = match read_receipt(&root.join(base_rel), "base receipt") {
             Ok(r) => r,
-            Err(e) => {
-                write_err(&format!("Invalid base receipt: {e}\n"));
+            Err(msg) => {
+                write_err(&msg);
                 return 1;
             }
         };
-        let head = match receipt_from_json(&head_raw) {
+        let head = match read_receipt(&root.join(head_rel), "head receipt") {
             Ok(r) => r,
-            Err(e) => {
-                write_err(&format!("Invalid head receipt: {e}\n"));
+            Err(msg) => {
+                write_err(&msg);
                 return 1;
             }
         };
@@ -332,6 +316,15 @@ fn handle_inspect(
         write_out(&render_receipt_human(&receipt));
     }
     0
+}
+
+fn read_receipt(
+    path: &Path,
+    label: &str,
+) -> Result<core_contract::types::VerificationReceipt, String> {
+    let raw = fs::read_to_string(path)
+        .map_err(|e| format!("Could not read {label} '{}': {e}.\n", path.display()))?;
+    receipt_from_json(&raw).map_err(|e| format!("Invalid {label}: {e}\n"))
 }
 
 fn handle_waive(

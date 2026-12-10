@@ -17,6 +17,9 @@ core-receipt.workspace = true
 core-scanner.workspace = true
 core-runner.workspace = true
 pack-rust.workspace = true
+pack-go.workspace = true
+pack-ts.workspace = true
+pack-wire.workspace = true
 
 [lints]
 workspace = true

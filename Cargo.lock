@@ -11,7 +11,10 @@ dependencies = [
  "core-receipt",
  "core-runner",
  "core-scanner",
+ "pack-go",
  "pack-rust",
+ "pack-ts",
+ "pack-wire",
 ]
 
 [[package]]
@@ -51,11 +54,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "pack-go"
+version = "0.1.0"
+dependencies = [
+ "core-contract",
+ "core-runner",
+ "core-scanner",
+]
+
+[[package]]
 name = "pack-rust"
 version = "0.1.0"
 dependencies = [
  "core-contract",
  "core-ratchet",
+ "core-runner",
+ "core-scanner",
+]
+
+[[package]]
+name = "pack-ts"
+version = "0.1.0"
+dependencies = [
+ "core-contract",
+ "core-ratchet",
+ "core-runner",
+ "core-scanner",
+]
+
+[[package]]
+name = "pack-wire"
+version = "0.1.0"
+dependencies = [
+ "core-contract",
  "core-runner",
  "core-scanner",
 ]

@@ -160,7 +160,7 @@ fn parse_check(args: &[String]) -> Result<Command, String> {
             "--lang" => {
                 let raw = req_val(args, &mut i, "--lang", "check")?;
                 lang = Some(Lang::parse(raw).ok_or_else(|| {
-                    format!("Unknown language '{raw}' for `--lang`. Supported: rust.")
+                    format!("Unknown language '{raw}' for `--lang`. Supported: rust, go, typescript, ts, wire.")
                 })?);
             }
             "--format" => {
@@ -215,7 +215,7 @@ fn parse_gate(args: &[String]) -> Result<Command, String> {
             "--lang" => {
                 let raw = req_val(args, &mut i, "--lang", "gate")?;
                 lang = Some(Lang::parse(raw).ok_or_else(|| {
-                    format!("Unknown language '{raw}' for `--lang`. Supported: rust.")
+                    format!("Unknown language '{raw}' for `--lang`. Supported: rust, go, typescript, ts, wire.")
                 })?);
             }
             "--skip" => {

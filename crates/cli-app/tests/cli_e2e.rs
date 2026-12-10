@@ -185,3 +185,52 @@ fn cli_waive_validation_and_inspect_diff_regression() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_supports_go_ts_and_wire_packs_end_to_end() {
+    let dir = temp_repo("polyglot");
+    fs::create_dir_all(dir.join("pkg")).unwrap();
+    fs::create_dir_all(dir.join("web")).unwrap();
+    fs::write(dir.join("go.mod"), "module example.com/poly\n").unwrap();
+    fs::write(dir.join("package.json"), "{}\n").unwrap();
+    fs::write(
+        dir.join("pkg/lib.go"),
+        "package pkg\nfunc Bad() { _ = save() }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("web/app.ts"),
+        "export function x(v: any) { source.addEventListener(\"dead_topic\", () => {}); return v; }\n",
+    )
+    .unwrap();
+
+    let go_out = Command::new(bin_path())
+        .args(["check", "--lang", "go", "--cwd", &dir.to_string_lossy()])
+        .output()
+        .unwrap();
+    assert_eq!(go_out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&go_out.stdout).contains("GO_IGNORED_ERROR"));
+
+    let ts_out = Command::new(bin_path())
+        .args(["check", "--lang", "ts", "--cwd", &dir.to_string_lossy()])
+        .output()
+        .unwrap();
+    assert_eq!(ts_out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&ts_out.stdout).contains("TS_EXPLICIT_ANY"));
+
+    let wire_out = Command::new(bin_path())
+        .args([
+            "check",
+            "--lang",
+            "wire",
+            "--strict",
+            "--cwd",
+            &dir.to_string_lossy(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(wire_out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&wire_out.stdout).contains("WIRE_ORPHAN_EVENT_TOPIC"));
+
+    let _ = fs::remove_dir_all(&dir);
+}

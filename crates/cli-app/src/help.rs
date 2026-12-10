@@ -51,8 +51,9 @@ FLAGS
   --json        Emit machine-readable JSON instead of human text
 
 WHAT IT CHECKS
-  Probes rustc, cargo, rustfmt, clippy, cargo-deny, cargo-machete, and deslop-please
-  in parallel, plus compares env RUSTC_WRAPPER against .cargo/config.toml to prevent rebuild churn.
+  Probes Rust (rustc, cargo, rustfmt, clippy, cargo-deny, cargo-machete, deslop-please),
+  Go (go, golangci-lint, go-arch-lint, govulncheck), and TypeScript (bun, node, tsc,
+  oxlint, biome, knip) plus conflicting RUSTC_WRAPPER settings.
 ";
 
 const HELP_INIT: &str = "\
@@ -71,7 +72,7 @@ deslop check — run sub-second static checks without compiling (phase: pre-comm
 FLAGS
   --changed     Scan only files changed/untracked in git (plus manifests)
   --strict      Treat warnings (not only errors) as a failing exit code (2)
-  --lang <l>    Filter to a specific pack (currently: rust)
+  --lang <l>    Filter to a specific pack: rust, go, typescript (ts), or wire
   --format <f>  Output format: human (default), json, sarif, or github
   --json        Shorthand for `--format json`
   --sarif       Shorthand for `--format sarif`
