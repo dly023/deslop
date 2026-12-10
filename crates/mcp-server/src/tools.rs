@@ -289,6 +289,13 @@ fn run_waive_tool(
         .and_then(|m| m.get("rule"))
         .and_then(Value::as_str)
         .unwrap_or("");
+    if rule.trim().is_empty() {
+        return ToolCallResult {
+            text: "Missing required `rule` parameter. Run `deslop_check` to see valid rule IDs."
+                .to_string(),
+            is_error: true,
+        };
+    }
     let reason = args
         .and_then(|m| m.get("reason"))
         .and_then(Value::as_str)

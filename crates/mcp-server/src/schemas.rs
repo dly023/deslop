@@ -167,7 +167,7 @@ fn schema_waive() -> Value {
             (
                 "file",
                 "string",
-                "Optional workspace-relative POSIX file path limiting this waiver",
+                "Optional workspace-relative POSIX file path (for example 'src/lib.rs') limiting this waiver",
             ),
             (
                 "expires_on",

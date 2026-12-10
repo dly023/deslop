@@ -102,7 +102,7 @@ pub fn build_receipt(input: ReceiptInput) -> VerificationReceipt {
     }
     if input.assumptions.ffi_externs > 0 {
         taint_reasons.push(format!(
-            "{} `extern` foreign-function boundary(ies) exist outside Rust's safety guarantees. Audit adjacent `// SAFETY:` comments or minimize FFI exposure before merging.",
+            "{} `extern` foreign-function (FFI) boundary(ies) exist outside Rust's safety guarantees. Audit adjacent `// SAFETY:` comments or minimize FFI exposure before merging.",
             input.assumptions.ffi_externs
         ));
     }
@@ -256,9 +256,9 @@ pub fn receipt_to_json(receipt: &VerificationReceipt) -> String {
 /// Returns a clear diagnostic when required receipt fields are missing or malformed.
 pub fn receipt_from_json(raw: &str) -> Result<VerificationReceipt, String> {
     let val = parse_json(raw)?;
-    let obj = val.as_object().ok_or_else(|| {
-        "Receipt file must be a JSON object produced by `deslop gate --receipt`.".to_string()
-    })?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "Receipt file must be a JSON object.".to_string())?;
     let status_str = req_str(obj, "status")?;
     let status = match status_str {
         "pass" => Status::Pass,
@@ -273,11 +273,11 @@ pub fn receipt_from_json(raw: &str) -> Result<VerificationReceipt, String> {
     let assumptions_obj = obj
         .get("assumptions")
         .and_then(Value::as_object)
-        .ok_or_else(|| "Receipt JSON is missing the 'assumptions' object. Generate a valid receipt with `deslop gate --receipt <path>`.".to_string())?;
+        .ok_or_else(|| "Receipt JSON is missing the 'assumptions' object.".to_string())?;
     let audit_obj = obj
         .get("audit")
         .and_then(Value::as_object)
-        .ok_or_else(|| "Receipt JSON is missing the 'audit' object. Generate a valid receipt with `deslop gate --receipt <path>`.".to_string())?;
+        .ok_or_else(|| "Receipt JSON is missing the 'audit' object.".to_string())?;
 
     let schema_raw = obj
         .get("schema_version")
@@ -306,7 +306,7 @@ pub fn receipt_from_json(raw: &str) -> Result<VerificationReceipt, String> {
         status,
         tainted: match obj.get("tainted") {
             Some(Value::Bool(b)) => *b,
-            _ => return Err("Receipt JSON is missing boolean 'tainted'. Generate a valid receipt with `deslop gate --receipt <path>`.".to_string()),
+            _ => return Err("Receipt JSON is missing boolean 'tainted'.".to_string()),
         },
         taint_reasons: read_str_vec(obj.get("taint_reasons")),
         verified_steps: read_str_vec(obj.get("verified_steps")),
@@ -349,7 +349,7 @@ fn str_map_value(map: &BTreeMap<String, String>) -> Value {
 fn req_str<'a>(obj: &'a BTreeMap<String, Value>, key: &str) -> Result<&'a str, String> {
     obj.get(key)
         .and_then(Value::as_str)
-        .ok_or_else(|| format!("Receipt JSON is missing string field '{key}'. Generate a valid receipt with `deslop gate --receipt <path>`."))
+        .ok_or_else(|| format!("Receipt JSON is missing string field '{key}'."))
 }
 
 fn read_str_vec(val: Option<&Value>) -> Vec<String> {

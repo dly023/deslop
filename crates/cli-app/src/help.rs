@@ -102,7 +102,8 @@ FLAGS
   --changed     Scan only files changed/untracked in git (plus manifests)
   --strict      Treat warnings (not only errors) as a failing exit code (2)
   --lang <l>    Filter to a specific pack: rust, go, typescript (ts), or wire
-  --format <f>  Output format: human (default), json, sarif (SARIF 2.1.0 for code-scanning tools), or github
+  --format <f>  Output format: human (default), json, sarif (SARIF 2.1.0 for code-scanning tools),
+                or github (GitHub Actions annotations)
   --json        Shorthand for `--format json`
   --sarif       Shorthand for `--format sarif`
   --github      Shorthand for `--format github`
@@ -172,7 +173,7 @@ USAGE
   deslop waive <RULE_ID> --reason \"<why this exception is safe (>= 12 chars)>\" [options]
 
 OPTIONS
-  --file <relpath>       Limit waiver to a single workspace-relative POSIX file path
+  --file <relpath>       Limit waiver to a single workspace-relative POSIX file path (for example src/lib.rs)
   --expires <YYYY-MM-DD> Automatically fail with CORE_EXPIRED_WAIVER after this date
   --cwd <dir>            Target repository directory (default: current directory '.')
   --json                 Emit JSON record
