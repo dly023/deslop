@@ -71,7 +71,7 @@ fn all_9_ts_rules_prove_able_to_fail_and_pass_clean() {
             rule_id: "TS_HARDCODED_FALLBACK_SECRET",
             rel_file: "src/config.ts",
             bad_src: "export const JWT_SECRET = process.env.JWT_SECRET || \"dev-fallback\";\n",
-            good_src: "export function requireSecret(): string { const v = process.env.JWT_SECRET; if (!v) throw new Error(\"JWT_SECRET env var is required\"); return v; }\n",
+            good_src: "export const OPTIONAL_PW = process.env.ETA_E2E_PASSWORD ?? \"\";\nexport function requireSecret(): string { const v = process.env.JWT_SECRET; if (!v) throw new Error(\"JWT_SECRET env var is required\"); return v; }\n",
         },
         TsRuleCase {
             rule_id: "TS_CONSOLE_IN_PROD",
@@ -101,7 +101,7 @@ fn all_9_ts_rules_prove_able_to_fail_and_pass_clean() {
             rule_id: "TS_VOIDED_PROMISE",
             rel_file: "src/api.ts",
             bad_src: "export function trigger() { void syncState(); }\n",
-            good_src: "export function trigger() { void syncState().catch(reportError); }\n",
+            good_src: "export function trigger() {\n  void syncState()\n    .then(onDone)\n    .catch(reportError);\n}\n",
         },
     ];
 

@@ -139,15 +139,15 @@ fn all_29_rust_rules_prove_able_to_fail_and_pass_clean() {
             rule_id: "RUST_MUTEX_ACROSS_AWAIT",
             rel_file: "src/main.rs",
             extra_file: None,
-            bad_src: "async fn work() { let _m = std::sync::Mutex::new(1); }",
-            good_src: "async fn work() { let _v = 1; }",
+            bad_src: "async fn work(m: &std::sync::Mutex<i32>) { let _g = m.lock(); fetch().await; }",
+            good_src: "async fn work(m: &std::sync::Mutex<i32>) { { let _g = m.lock(); } let _m = std::sync::Mutex::new(1); fetch().await; }",
         },
         RuleCase {
             rule_id: "RUST_BLOCKING_IN_ASYNC",
             rel_file: "src/main.rs",
             extra_file: None,
             bad_src: "async fn work() { let _ = std::fs::read_to_string(\"a\"); }",
-            good_src: "async fn work() { let _v = 42; }",
+            good_src: "async fn work() { let _v = 42; }\nfn load_sync() { let _ = std::fs::read_to_string(\"a\"); }",
         },
         RuleCase {
             rule_id: "RUST_SILENT_ERROR_DROP",
@@ -175,7 +175,7 @@ fn all_29_rust_rules_prove_able_to_fail_and_pass_clean() {
             rel_file: "src/main.rs",
             extra_file: None,
             bad_src: "fn f() { let _c = std::process::Command::new(\"ls\").stdout(std::process::Stdio::piped()).spawn(); }",
-            good_src: "fn f() { let _c = std::process::Command::new(\"ls\").stdout(std::process::Stdio::piped()).spawn().map(|mut c| { let _ = c.stdout.take(); }); }",
+            good_src: "fn f() { let _c = std::process::Command::new(\"ls\").stdin(std::process::Stdio::piped()).spawn(); let _o = std::process::Command::new(\"ls\").stdout(std::process::Stdio::piped()).spawn().map(|mut c| { let _ = c.stdout.take(); }); }",
         },
         RuleCase {
             rule_id: "RUST_UNBOUNDED_DEFLATE",

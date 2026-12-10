@@ -236,6 +236,66 @@ pub(crate) fn has_box_dyn_error_pub_api(lines: &[StrippedLine], start: usize) ->
         && (has_word(&sig, "Error") || sig.contains("std::error::Error"))
 }
 
+pub(crate) fn has_std_mutex_across_await(
+    lines: &[StrippedLine],
+    start: usize,
+    full_code: &str,
+) -> bool {
+    let cur = &lines[start];
+    if !cur.in_async_fn {
+        return false;
+    }
+    let code = cur.code.as_str();
+    let Some(lock_pos) = [".lock(", ".read(", ".write("]
+        .iter()
+        .filter_map(|pat| code.find(pat).map(|p| p + pat.len()))
+        .min()
+    else {
+        return false;
+    };
+    if code.contains(".lock().await")
+        || code.contains(".read().await")
+        || code.contains(".write().await")
+    {
+        return false;
+    }
+    let file_uses_std_sync = code.contains("std::sync::Mutex")
+        || code.contains("std::sync::RwLock")
+        || full_code.contains("std::sync::Mutex")
+        || full_code.contains("std::sync::RwLock")
+        || full_code.contains("use std::sync::{");
+    if !file_uses_std_sync {
+        return false;
+    }
+    let mut scope_depth = 0isize;
+    let first_tail = &code[lock_pos..];
+    let rest_tails = lines
+        .iter()
+        .skip(start + 1)
+        .take(60)
+        .take_while(|l| l.in_async_fn)
+        .map(|l| l.code.as_str());
+    for segment in std::iter::once(first_tail).chain(rest_tails) {
+        for (byte_i, ch) in segment.char_indices() {
+            if segment[byte_i..].starts_with("drop(") {
+                return false;
+            }
+            if segment[byte_i..].starts_with(".await") {
+                return true;
+            }
+            if ch == '{' {
+                scope_depth += 1;
+            } else if ch == '}' {
+                scope_depth -= 1;
+                if scope_depth < 0 {
+                    return false;
+                }
+            }
+        }
+    }
+    false
+}
+
 pub(crate) fn is_silent_error_drop(lines: &[StrippedLine], start: usize) -> bool {
     let line_code = lines[start].code.as_str();
     let Some(pos) = line_code.find("let _ =") else {

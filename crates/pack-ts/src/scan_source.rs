@@ -52,7 +52,6 @@ fn scan_single_ts_file(file: &ScannedFile) -> Vec<Finding> {
 
     for (idx, code) in stripped.iter().enumerate() {
         let line_no = idx + 1;
-        let trimmed = code.trim();
         let raw_line = raw_lines.get(idx).copied().unwrap_or("").trim();
 
         if has_unjustified_suppression(raw_line) {
@@ -97,7 +96,7 @@ fn scan_single_ts_file(file: &ScannedFile) -> Vec<Finding> {
             findings.push(ts_finding("TS_ASYNC_NO_AWAIT", file, line_no, raw_line));
         }
 
-        if is_voided_promise(trimmed) {
+        if is_voided_promise(&stripped, idx) {
             findings.push(ts_finding("TS_VOIDED_PROMISE", file, line_no, raw_line));
         }
     }
@@ -194,10 +193,37 @@ fn has_hardcoded_fallback_secret(raw_line: &str) -> bool {
     if !secret_kw {
         return false;
     }
-    raw_line.contains("|| \"")
-        || raw_line.contains("|| '")
-        || raw_line.contains("?? \"")
-        || raw_line.contains("?? '")
+    has_non_empty_fallback_literal(raw_line)
+}
+
+fn has_non_empty_fallback_literal(raw_line: &str) -> bool {
+    for op in ["||", "??"] {
+        let mut from = 0usize;
+        while let Some(rel) = raw_line[from..].find(op) {
+            let after = raw_line[from + rel + op.len()..].trim_start();
+            if let Some(quote) = after.chars().next().filter(|&c| c == '"' || c == '\'') {
+                let mut escaped = false;
+                let mut body = String::new();
+                for ch in after[1..].chars() {
+                    if escaped {
+                        body.push(ch);
+                        escaped = false;
+                    } else if ch == '\\' {
+                        escaped = true;
+                    } else if ch == quote {
+                        if !body.trim().is_empty() {
+                            return true;
+                        }
+                        break;
+                    } else {
+                        body.push(ch);
+                    }
+                }
+            }
+            from += rel + op.len();
+        }
+    }
+    false
 }
 
 fn has_sort_no_comparator(code: &str) -> bool {
@@ -241,7 +267,8 @@ fn is_async_without_await(lines: &[String], start: usize) -> bool {
     false
 }
 
-fn is_voided_promise(trimmed: &str) -> bool {
+fn is_voided_promise(lines: &[String], start: usize) -> bool {
+    let trimmed = lines[start].trim();
     let Some(pos) = trimmed.find("void ") else {
         return false;
     };
@@ -254,7 +281,29 @@ fn is_voided_promise(trimmed: &str) -> bool {
         .chars()
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
-    starts_expr && after.contains('(') && !trimmed.contains(".catch(")
+    if !starts_expr || !after.contains('(') {
+        return false;
+    }
+    if trimmed.contains(".catch(") {
+        return false;
+    }
+    if trimmed.ends_with(';') {
+        return true;
+    }
+    for next in lines.iter().skip(start + 1).take(10) {
+        let next_trim = next.trim();
+        if next_trim.is_empty() {
+            continue;
+        }
+        if next_trim.contains(".catch(") {
+            return false;
+        }
+        if next_trim.ends_with(';') || (!next_trim.starts_with('.') && !next_trim.starts_with(')'))
+        {
+            break;
+        }
+    }
+    true
 }
 
 fn ts_finding(rule_id: &str, file: &ScannedFile, line: usize, snippet: &str) -> Finding {

@@ -8,8 +8,9 @@ use core_scanner::walker::ScannedFile;
 
 use crate::scan_checks::{
     check_unsafe_and_lint_attrs, collect_rust_assumptions_impl, has_box_dyn_error_pub_api,
-    has_piped_drain, has_raw_bool_param, has_sql_begin_deferred, is_library_source,
-    is_silent_error_drop, is_unbounded_channel, make_finding, missing_mod_target,
+    has_piped_drain, has_raw_bool_param, has_sql_begin_deferred, has_std_mutex_across_await,
+    is_library_source, is_silent_error_drop, is_unbounded_channel, make_finding,
+    missing_mod_target,
 };
 use crate::strip::{has_macro_call, has_method_call, strip_rust_file};
 
@@ -63,7 +64,6 @@ fn scan_single_rust_file(root: &Path, file: &ScannedFile) -> Vec<Finding> {
     let is_prod = file.scope == FileScope::Production;
     let is_prod_or_build = file.scope.is_production_code();
     let in_lib_crate = is_prod && is_library_source(root, file);
-    let file_has_async = stripped.iter().any(|l| !l.in_test && l.in_async_fn);
     let full_code: String = stripped
         .iter()
         .filter(|l| !l.in_test)
@@ -130,9 +130,7 @@ fn scan_single_rust_file(root: &Path, file: &ScannedFile) -> Vec<Finding> {
             ));
         }
 
-        if line.in_async_fn
-            && (code.contains("std::sync::Mutex") || code.contains("std::sync::RwLock"))
-        {
+        if has_std_mutex_across_await(&stripped, idx, &full_code) {
             findings.push(make_finding(
                 "RUST_MUTEX_ACROSS_AWAIT",
                 file,
@@ -141,7 +139,7 @@ fn scan_single_rust_file(root: &Path, file: &ScannedFile) -> Vec<Finding> {
             ));
         }
 
-        if file_has_async && (code.contains("std::thread::sleep") || code.contains("std::fs::")) {
+        if line.in_async_fn && (code.contains("std::thread::sleep") || code.contains("std::fs::")) {
             findings.push(make_finding(
                 "RUST_BLOCKING_IN_ASYNC",
                 file,
@@ -172,7 +170,7 @@ fn scan_single_rust_file(root: &Path, file: &ScannedFile) -> Vec<Finding> {
             ));
         }
 
-        if code.contains("Stdio::piped(") && piped_line.is_none() {
+        if code.contains("Stdio::piped(") && !code.contains(".stdin(") && piped_line.is_none() {
             piped_line = Some((line_no, raw_line.to_string()));
         }
 

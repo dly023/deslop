@@ -211,8 +211,12 @@ pub fn classify_scope(rel: &str, name: &str) -> FileScope {
         || name.ends_with("_test.go")
         || name.ends_with(".test.ts")
         || name.ends_with(".test.tsx")
+        || name.ends_with(".test.js")
+        || name.ends_with(".test.mjs")
         || name.ends_with(".spec.ts")
         || name.ends_with(".spec.tsx")
+        || name.ends_with(".spec.js")
+        || name.ends_with(".spec.mjs")
     {
         return FileScope::Test;
     }
@@ -247,6 +251,10 @@ mod tests {
         );
         assert_eq!(
             classify_scope("web/app.test.tsx", "app.test.tsx"),
+            FileScope::Test
+        );
+        assert_eq!(
+            classify_scope("web/bridge.test.mjs", "bridge.test.mjs"),
             FileScope::Test
         );
         assert_eq!(
