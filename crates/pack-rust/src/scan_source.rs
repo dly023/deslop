@@ -1,4 +1,4 @@
-//! Static D0 scanner for all 24 Rust `.rs` source rules and production escape-hatch metrics.
+//! Static D0 scanner for all 31 Rust `.rs` source rules and production escape-hatch metrics.
 
 use std::path::Path;
 

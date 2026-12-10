@@ -221,10 +221,10 @@ pub fn load_workspace_graph(root: &Path) -> WorkspaceGraph {
         let Ok(raw) = fs::read_to_string(&cargo_toml) else {
             continue;
         };
-        let Ok(parsed) = toml::from_str::<CrateManifestDoc>(&raw) else {
+        let Ok(mut parsed) = toml::from_str::<CrateManifestDoc>(&raw) else {
             continue;
         };
-        let Some(pkg_name) = parsed.package.and_then(|p| p.name) else {
+        let Some(pkg_name) = parsed.package.take().and_then(|p| p.name) else {
             continue;
         };
         let rel = normalize_rel_path(root, &cargo_toml).unwrap_or_else(|| {
@@ -235,12 +235,7 @@ pub fn load_workspace_graph(root: &Path) -> WorkspaceGraph {
                     .unwrap_or(&pkg_name)
             )
         });
-        let deps = extract_dep_lines(
-            &raw,
-            parsed.dependencies,
-            parsed.dev_dependencies,
-            parsed.build_dependencies,
-        );
+        let deps = extract_dep_lines(&raw, parsed);
         graph.insert(
             pkg_name,
             CrateNode {
@@ -265,9 +260,8 @@ struct WorkspaceSection {
     exclude: Vec<String>,
 }
 
-#[derive(Deserialize)]
-struct CrateManifestDoc {
-    package: Option<PackageNameDoc>,
+#[derive(Deserialize, Default)]
+struct TargetDepsDoc {
     #[serde(default)]
     dependencies: BTreeMap<String, toml::Value>,
     #[serde(rename = "dev-dependencies", default)]
@@ -277,23 +271,43 @@ struct CrateManifestDoc {
 }
 
 #[derive(Deserialize)]
+struct CrateManifestDoc {
+    package: Option<PackageNameDoc>,
+    #[serde(default)]
+    dependencies: BTreeMap<String, toml::Value>,
+    #[serde(rename = "dev-dependencies", default)]
+    dev_dependencies: BTreeMap<String, toml::Value>,
+    #[serde(rename = "build-dependencies", default)]
+    build_dependencies: BTreeMap<String, toml::Value>,
+    #[serde(default)]
+    target: BTreeMap<String, TargetDepsDoc>,
+}
+
+#[derive(Deserialize)]
 struct PackageNameDoc {
     name: Option<String>,
 }
 
-fn extract_dep_lines(
-    raw: &str,
-    deps: BTreeMap<String, toml::Value>,
-    dev_deps: BTreeMap<String, toml::Value>,
-    build_deps: BTreeMap<String, toml::Value>,
-) -> Vec<(String, usize)> {
+fn extract_dep_lines(raw: &str, doc: CrateManifestDoc) -> Vec<(String, usize)> {
     let lines: Vec<&str> = raw.lines().collect();
     let mut out = Vec::new();
-    for table in [deps, dev_deps, build_deps] {
-        for dep_name in table.into_keys() {
-            let line_no = find_dep_line(&lines, &dep_name);
-            out.push((dep_name, line_no));
+    let mut push_table = |table: BTreeMap<String, toml::Value>| {
+        for (key, val) in table {
+            let real_name = val
+                .get("package")
+                .and_then(toml::Value::as_str)
+                .unwrap_or(&key);
+            let line_no = find_dep_line(&lines, &key);
+            out.push((real_name.to_string(), line_no));
         }
+    };
+    push_table(doc.dependencies);
+    push_table(doc.dev_dependencies);
+    push_table(doc.build_dependencies);
+    for target_doc in doc.target.into_values() {
+        push_table(target_doc.dependencies);
+        push_table(target_doc.dev_dependencies);
+        push_table(target_doc.build_dependencies);
     }
     out
 }

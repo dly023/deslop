@@ -315,4 +315,51 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         assert!(clean.is_empty(), "expected clean DAG, got: {clean:?}");
     }
+
+    #[test]
+    fn dag_catches_renamed_and_target_specific_upward_dependencies() {
+        let dir = std::env::temp_dir().join(format!("deslop-dag-alias-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("crates/core-contract")).unwrap();
+        fs::create_dir_all(dir.join("crates/pack-rust")).unwrap();
+        fs::create_dir_all(dir.join("crates/cli-app")).unwrap();
+        fs::write(
+            dir.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/*\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("crates/core-contract/Cargo.toml"),
+            "[package]\nname = \"core-contract\"\n[dependencies]\nalias = { package = \"cli-app\", path = \"../cli-app\" }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("crates/pack-rust/Cargo.toml"),
+            "[package]\nname = \"pack-rust\"\n[target.'cfg(unix)'.dependencies]\ncli-app = { path = \"../cli-app\" }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("crates/cli-app/Cargo.toml"),
+            "[package]\nname = \"cli-app\"\n",
+        )
+        .unwrap();
+
+        let order = vec!["core-contract".into(), "pack-rust".into(), "cli-app".into()];
+        let findings =
+            check_workspace_dag(&dir, &["core".into(), "pack".into(), "cli".into()], &order);
+        let _ = fs::remove_dir_all(&dir);
+
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.file.contains("core-contract") && f.what.contains("cli-app")),
+            "expected renamed package dep finding, got: {findings:?}"
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.file.contains("pack-rust") && f.what.contains("cli-app")),
+            "expected target-specific dep finding, got: {findings:?}"
+        );
+    }
 }

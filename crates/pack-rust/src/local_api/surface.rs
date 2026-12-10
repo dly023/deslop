@@ -7,6 +7,8 @@ use std::path::Path;
 use syn::spanned::Spanned;
 use syn::{AttrStyle, Expr, ExprLit, Fields, Item, Lit, Meta, Visibility};
 
+use crate::ast::regions::{has_test_attr, item_attrs};
+
 const MAX_READ_BYTES: u64 = 256 * 1024;
 const MAX_DOC_LINES: usize = 6;
 const MAX_PUB_ITEMS: usize = 60;
@@ -42,6 +44,9 @@ pub(crate) fn extract_surface_from_root(
     for item in &parsed.items {
         if items.len() >= MAX_PUB_ITEMS {
             break;
+        }
+        if has_test_attr(item_attrs(item)) {
+            continue;
         }
         if let Some(sig) = format_pub_item(&src_raw, item, "") {
             items.push(sig);
@@ -190,7 +195,7 @@ fn format_pub_item(src: &str, item: &Item, prefix: &str) -> Option<String> {
         Item::Use(i) => (&i.vis, i.span().byte_range().end, None, ""),
         _ => return None,
     };
-    if !matches!(vis, Visibility::Public(_)) {
+    if !matches!(vis, Visibility::Public(_)) || has_test_attr(item_attrs(item)) {
         return None;
     }
     let start = vis.span().byte_range().start;
@@ -203,7 +208,7 @@ fn format_pub_item(src: &str, item: &Item, prefix: &str) -> Option<String> {
         let tail = src.get(ir.end..end)?;
         format!("{head}{prefix}::{ident}{tail}{suffix}")
     } else {
-        format!("{prefix}::{}{suffix}", src.get(start..end)?)
+        format!("{}{suffix} // in {prefix}", src.get(start..end)?)
     };
     Some(raw.split_whitespace().collect::<Vec<_>>().join(" "))
 }

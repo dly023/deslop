@@ -130,6 +130,15 @@ impl RegionVisitor {
 }
 
 impl<'ast> Visit<'ast> for RegionVisitor {
+    fn visit_file(&mut self, file: &'ast File) {
+        if has_test_attr(&file.attrs) {
+            for flag in &mut self.flags {
+                flag.in_test = true;
+            }
+        }
+        visit::visit_file(self, file);
+    }
+
     fn visit_item(&mut self, item: &'ast Item) {
         if has_test_attr(item_attrs(item)) {
             self.mark_span(item.span(), RegionKind::Test);
@@ -202,7 +211,7 @@ impl<'ast> Visit<'ast> for RegionVisitor {
     }
 }
 
-fn item_attrs(item: &Item) -> &[Attribute] {
+pub(crate) fn item_attrs(item: &Item) -> &[Attribute] {
     match item {
         Item::Const(i) => &i.attrs,
         Item::Enum(i) => &i.attrs,
@@ -281,5 +290,16 @@ impl std::ops::Drop for Guard {
         let lex_stripped = strip_rust_file(broken);
         assert_eq!(ast_stripped.len(), lex_stripped.len());
         assert_eq!(ast_stripped[3].in_test, lex_stripped[3].in_test);
+    }
+
+    #[test]
+    fn ast_regions_honor_file_level_inner_cfg_test() {
+        let test_file = "#![cfg(test)]\nfn helper() { let _ = Some(1).unwrap(); }\n";
+        let stripped_test = strip_with_ast(test_file);
+        assert!(stripped_test.iter().all(|l| l.in_test));
+
+        let prod_file = "#![cfg(not(test))]\nfn prod() {}\n";
+        let stripped_prod = strip_with_ast(prod_file);
+        assert!(stripped_prod.iter().all(|l| !l.in_test));
     }
 }

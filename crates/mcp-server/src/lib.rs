@@ -31,9 +31,13 @@ pub fn run_server<R: BufRead, W: Write>(
     let mut oversize = false;
 
     loop {
-        let available = reader
-            .fill_buf()
-            .map_err(|err| format!("Failed reading MCP stdin frame: {err}."))?;
+        let available = loop {
+            match reader.fill_buf() {
+                Ok(buf) => break buf,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                Err(err) => return Err(format!("Failed reading MCP stdin frame: {err}.")),
+            }
+        };
         if available.is_empty() {
             if oversize {
                 let err_line = error_response(

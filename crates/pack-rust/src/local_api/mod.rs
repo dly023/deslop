@@ -349,12 +349,12 @@ mod tests {
         .unwrap();
         fs::write(
             dir.join("src/lib.rs"),
-            "//! Root summary.\npub mod sub;\npub mod nested;\npub type Alias<T> = Option<T>;\npub const MAX_ITEMS: usize = 60;\npub use nested::Widget;\npub fn long_generic<\n    T: Clone,\n    U: Send,\n>(a: T, b: U) -> (T, U)\nwhere\n    T: Sync,\n{\n    (a, b)\n}\n",
+            "//! Root summary.\npub mod sub;\npub mod nested;\n#[cfg(test)]\npub mod test_only {}\n#[cfg(test)]\npub fn test_helper() {}\npub type Alias<T> = Option<T>;\npub const MAX_ITEMS: usize = 60;\npub use nested::Widget;\npub fn long_generic<\n    T: Clone,\n    U: Send,\n>(a: T, b: U) -> (T, U)\nwhere\n    T: Sync,\n{\n    (a, b)\n}\n",
         )
         .unwrap();
         fs::write(
             dir.join("src/sub.rs"),
-            "pub struct SubCfg { pub x: i32 }\npub fn init() {}\n",
+            "pub struct SubCfg { pub x: i32 }\npub fn init() {}\npub use crate::nested::Widget;\n",
         )
         .unwrap();
         fs::write(
@@ -399,6 +399,17 @@ mod tests {
                 .iter()
                 .any(|i| i.contains("pub enum nested::Mode"))
         );
+        assert!(
+            !api.pub_items
+                .iter()
+                .any(|i| i.contains("test_only") || i.contains("test_helper"))
+        );
+        assert!(
+            api.pub_items
+                .iter()
+                .any(|i| i == "pub use crate::nested::Widget; // in sub")
+        );
+        assert!(!api.pub_items.iter().any(|i| i.contains("sub::pub use")));
 
         fs::write(dir.join("src/lib.rs"), "//! Fallback summary.\npub fn valid_after_broken(x: i32) { let _ = x; }\nfn broken( {\n").unwrap();
         let fallback = inspect_local_crate(&dir, "ext_lib", None).unwrap();

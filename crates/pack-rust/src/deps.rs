@@ -102,7 +102,7 @@ pub fn analyze_cargo_lock(root: &Path) -> Result<CargoDepsReport, String> {
             lock_path.display()
         )
     })?;
-    let mut rep = parse_cargo_lock_text(&raw);
+    let mut rep = parse_cargo_lock_strict(&raw)?;
     rep.declared_features = collect_workspace_features(root);
     Ok(rep)
 }
@@ -134,9 +134,15 @@ struct FeaturePkg {
 /// Pure parser for `Cargo.lock` (v3/v4) backed by `toml`.
 #[must_use]
 pub fn parse_cargo_lock_text(raw: &str) -> CargoDepsReport {
-    let Ok(doc) = toml::from_str::<LockDoc>(raw) else {
-        return CargoDepsReport::default();
-    };
+    parse_cargo_lock_strict(raw).unwrap_or_default()
+}
+
+fn parse_cargo_lock_strict(raw: &str) -> Result<CargoDepsReport, String> {
+    let doc = toml::from_str::<LockDoc>(raw).map_err(|err| {
+        format!(
+            "Invalid Cargo.lock TOML syntax: {err}. Regenerate it with `cargo generate-lockfile` or resolve conflict markers."
+        )
+    })?;
     let mut versions_by_name: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut git_crates = Vec::new();
     let total_packages = doc.package.len();
@@ -167,13 +173,13 @@ pub fn parse_cargo_lock_text(raw: &str) -> CargoDepsReport {
         }
     }
 
-    CargoDepsReport {
+    Ok(CargoDepsReport {
         total_packages,
         duplicate_crates,
         native_tls_crates,
         git_crates,
         declared_features: BTreeMap::new(),
-    }
+    })
 }
 
 fn collect_workspace_features(root: &Path) -> BTreeMap<String, Vec<String>> {
@@ -250,5 +256,17 @@ version = "0.9.104"
             report.native_tls_crates,
             vec![("openssl-sys".to_string(), "0.9.104".to_string())]
         );
+    }
+
+    #[test]
+    fn analyze_cargo_lock_fails_closed_on_corrupted_toml() {
+        let dir = std::env::temp_dir().join(format!("deslop-deps-bad-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("Cargo.lock"), "[[package]\nbroken = [unterminated").unwrap();
+
+        let err = analyze_cargo_lock(&dir).unwrap_err();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(err.contains("Invalid Cargo.lock"), "got: {err}");
     }
 }

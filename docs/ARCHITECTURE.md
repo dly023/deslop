@@ -23,7 +23,7 @@
 Dependencies may only flow strictly downward across layers, never sideways between `pack-*` siblings and never upward:
 
 - **Layer 0 — Language-Agnostic Core (`core-*`)**
-  - `core-contract`: Typed schemas (`Finding`, `RuleSpec`, `Waiver`, `VerificationReceipt`, `TestCounts`, `RustFeatureSelection`, `Phase`, `Layer`, `Lang`), RFC-8259 JSON serialization, FNV-1a-64 hashing, UTC ISO-8601 dates, and `deslop.toml` configuration contracts.
+  - `core-contract`: Typed schemas (`Finding`, `RuleSpec`, `Waiver`, `VerificationReceipt`, `TestCounts`, `RustFeatureSelection`, `Phase`, `Layer`, `Lang`), `serde`-backed JSON/TOML schemas, FNV-1a-64 hashing, UTC ISO-8601 dates, and `deslop.toml` configuration contracts.
   - `core-io`: Isolated OS I/O & process boundary (symlink-safe `atomic_write`, path normalization, terminal ANSI/bidi sanitization, bounded subprocess execution with `8 MiB` pipe draining and `probe_tool`).
   - `core-ratchet`: Monotonic debt ratchets and anti-trivial-reason waiver validation with expiration and stale-waiver detection.
   - `core-receipt`: Builds tamper-evident verification receipts (`tainted: true` whenever skipped, degraded, waived, expired, unverified `unsafe`, or dirty), tracks executed/ignored `TestCounts` to catch silent test deletion or `#[ignore]` creep in `deslop inspect --diff`, and renders Human / JSON / SARIF 2.1.0 / GitHub Annotations output.

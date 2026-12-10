@@ -286,3 +286,50 @@ fn mcp_roundtrip_rejects_excessive_json_nesting() {
     let reply = handle_jsonrpc_line(&deep, &packs, helps).unwrap();
     assert!(reply.contains("-32700"), "expected parse error in: {reply}");
 }
+
+#[test]
+fn mcp_run_server_retries_on_eintr_interrupt() {
+    use std::io::{self, BufRead, Read};
+
+    struct InterruptedOnceReader<'a> {
+        interrupted: bool,
+        inner: Cursor<&'a [u8]>,
+    }
+
+    impl Read for InterruptedOnceReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.inner.read(buf)
+        }
+    }
+
+    impl BufRead for InterruptedOnceReader<'_> {
+        fn fill_buf(&mut self) -> io::Result<&[u8]> {
+            if !self.interrupted {
+                self.interrupted = true;
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "eintr"));
+            }
+            self.inner.fill_buf()
+        }
+
+        fn consume(&mut self, amt: usize) {
+            self.inner.consume(amt);
+        }
+    }
+
+    let helps = &[("root", "usage help text")];
+    let payload = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n";
+    let reader = InterruptedOnceReader {
+        interrupted: false,
+        inner: Cursor::new(payload),
+    };
+    let mut output = Vec::new();
+    let rust = RustPack;
+    let go = GoPack;
+    let ts = TypeScriptPack;
+    let wire = WirePack;
+    let packs: [&dyn LanguagePack; 4] = [&rust, &go, &ts, &wire];
+    run_server(reader, &mut output, &packs, helps).unwrap();
+
+    let text = String::from_utf8(output).unwrap();
+    assert!(text.contains("\"protocolVersion\""), "got: {text}");
+}
