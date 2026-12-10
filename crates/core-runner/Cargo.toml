@@ -1,0 +1,15 @@
+[package]
+name = "core-runner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+core-contract.workspace = true
+core-ratchet.workspace = true
+core-receipt.workspace = true
+core-scanner.workspace = true
+
+[lints]
+workspace = true

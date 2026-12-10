@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "MIT"
+rust-version = "1.85"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+allow_attributes_without_reason = "deny"
+await_holding_lock = "deny"
+fn_params_excessive_bools = "deny"
+redundant_clone = "warn"
+large_futures = "warn"
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+
+[workspace.dependencies]
+core-contract = { path = "crates/core-contract" }
+core-ratchet = { path = "crates/core-ratchet" }
+core-receipt = { path = "crates/core-receipt" }
+core-scanner = { path = "crates/core-scanner" }
+core-runner = { path = "crates/core-runner" }
+pack-rust = { path = "crates/pack-rust" }

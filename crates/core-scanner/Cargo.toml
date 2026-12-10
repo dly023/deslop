@@ -1,0 +1,13 @@
+[package]
+name = "core-scanner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+core-contract.workspace = true
+core-ratchet.workspace = true
+
+[lints]
+workspace = true
