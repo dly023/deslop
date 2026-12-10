@@ -1,8 +1,7 @@
-//! Command handlers wiring CLI inputs to `core-*` and `pack-rust`.
+//! Command handlers wiring CLI inputs to `core-*`, `pack-*`, `ai-harness`, and `mcp-server`.
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Write};
 use std::path::Path;
 
 use core_contract::json::{JsonStyle, Value, int_from_usize, to_json_string};
@@ -25,7 +24,9 @@ use pack_ts::TypeScriptPack;
 use pack_wire::WirePack;
 
 use crate::args::{CliOutput, Command, parse_args};
+use crate::commands_ai::{handle_ai_review_copy, handle_ai_sync, handle_mcp};
 use crate::help::help_text;
+use crate::io_out::{write_err, write_out};
 
 /// Dispatches CLI arguments and returns POSIX-style exit code (`0` pass, `1` error, `2` failed check/gate/diff).
 #[must_use]
@@ -98,6 +99,9 @@ pub fn dispatch(raw_args: &[String]) -> i32 {
         ),
         Command::Deps { root, output } => handle_deps(&root, output),
         Command::Timings { root, file, output } => handle_timings(&root, file.as_deref(), output),
+        Command::AiSync { out, mode, output } => handle_ai_sync(&out, mode, output),
+        Command::AiReviewCopy { output } => handle_ai_review_copy(output),
+        Command::Mcp => handle_mcp(),
     }
 }
 
@@ -466,23 +470,5 @@ fn handle_timings(root: &Path, file: Option<&Path>, output: CliOutput) -> i32 {
             write_err(&format!("Timings failed: {err}\n"));
             1
         }
-    }
-}
-
-fn write_out(text: &str) {
-    let mut handle = io::stdout().lock();
-    match handle.write_all(text.as_bytes()) {
-        Ok(()) => {}
-        Err(err) if err.kind() == io::ErrorKind::BrokenPipe => {}
-        Err(_) => {}
-    }
-}
-
-fn write_err(text: &str) {
-    let mut handle = io::stderr().lock();
-    match handle.write_all(text.as_bytes()) {
-        Ok(()) => {}
-        Err(err) if err.kind() == io::ErrorKind::BrokenPipe => {}
-        Err(_) => {}
     }
 }

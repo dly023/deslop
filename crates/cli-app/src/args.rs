@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use ai_harness::sync::SyncMode;
 use core_contract::types::{Lang, OutputFormat, Phase, StrictMode};
 use core_runner::pack::FailFastMode;
 use core_runner::runner::{ApplyMode, ScanScope};
@@ -71,6 +72,16 @@ pub enum Command {
         file: Option<PathBuf>,
         output: CliOutput,
     },
+    /// Generate or drift-check Antigravity/Claude/Codex/Cursor plugin files (`deslop ai sync`).
+    AiSync {
+        out: PathBuf,
+        mode: SyncMode,
+        output: CliOutput,
+    },
+    /// Build a blinded copy-clarity review packet across help, rules, and skills (`deslop ai review-copy`).
+    AiReviewCopy { output: CliOutput },
+    /// Run the zero-dependency stdio JSON-RPC 2.0 MCP server (`deslop mcp`).
+    Mcp,
 }
 
 /// Parses raw CLI arguments (excluding argv[0]) into `Command`.
@@ -99,8 +110,10 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
         "waive" => parse_waive(rest),
         "deps" => parse_deps(rest),
         "timings" => parse_timings(rest),
+        "ai" => parse_ai(rest),
+        "mcp" => parse_mcp(rest),
         other => Err(format!(
-            "Unknown command '{other}'. Valid commands: doctor, init, check, gate, inspect, waive, deps, timings. Run `deslop --help` to see usage."
+            "Unknown command '{other}'. Valid commands: doctor, init, check, gate, inspect, waive, deps, timings, ai, mcp. Run `deslop --help` to see usage."
         )),
     }
 }
@@ -348,6 +361,54 @@ fn parse_timings(args: &[String]) -> Result<Command, String> {
         i += 1;
     }
     Ok(Command::Timings { root, file, output })
+}
+
+fn parse_ai(args: &[String]) -> Result<Command, String> {
+    let Some(sub) = args.first().map(String::as_str) else {
+        return Err(
+            "Missing `ai` subcommand. Expected `deslop ai sync` or `deslop ai review-copy`. Run `deslop ai --help` for usage."
+                .to_string(),
+        );
+    };
+    let rest = &args[1..];
+    match sub {
+        "sync" => {
+            let mut out = PathBuf::from(".");
+            let mut mode = SyncMode::Write;
+            let mut output = CliOutput::Human;
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--out" => out = PathBuf::from(req_val(rest, &mut i, "--out", "ai")?),
+                    "--check" => mode = SyncMode::Check,
+                    "--json" => output = CliOutput::Json,
+                    bad => return Err(unknown_flag("ai", bad)),
+                }
+                i += 1;
+            }
+            Ok(Command::AiSync { out, mode, output })
+        }
+        "review-copy" => {
+            let mut output = CliOutput::Human;
+            for arg in rest {
+                match arg.as_str() {
+                    "--json" => output = CliOutput::Json,
+                    bad => return Err(unknown_flag("ai", bad)),
+                }
+            }
+            Ok(Command::AiReviewCopy { output })
+        }
+        other => Err(format!(
+            "Unknown `ai` subcommand '{other}'. Expected `sync` or `review-copy`. Run `deslop ai --help`."
+        )),
+    }
+}
+
+fn parse_mcp(args: &[String]) -> Result<Command, String> {
+    if let Some(bad) = args.first() {
+        return Err(unknown_flag("mcp", bad));
+    }
+    Ok(Command::Mcp)
 }
 
 fn req_val<'a>(

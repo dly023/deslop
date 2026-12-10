@@ -3,14 +3,23 @@
 version = 4
 
 [[package]]
+name = "ai-harness"
+version = "0.1.0"
+dependencies = [
+ "core-contract",
+]
+
+[[package]]
 name = "cli-app"
 version = "0.1.0"
 dependencies = [
+ "ai-harness",
  "core-contract",
  "core-ratchet",
  "core-receipt",
  "core-runner",
  "core-scanner",
+ "mcp-server",
  "pack-go",
  "pack-rust",
  "pack-ts",
@@ -51,6 +60,22 @@ version = "0.1.0"
 dependencies = [
  "core-contract",
  "core-ratchet",
+]
+
+[[package]]
+name = "mcp-server"
+version = "0.1.0"
+dependencies = [
+ "ai-harness",
+ "core-contract",
+ "core-ratchet",
+ "core-receipt",
+ "core-runner",
+ "core-scanner",
+ "pack-go",
+ "pack-rust",
+ "pack-ts",
+ "pack-wire",
 ]
 
 [[package]]

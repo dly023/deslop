@@ -234,3 +234,43 @@ fn cli_supports_go_ts_and_wire_packs_end_to_end() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_ai_sync_check_and_review_copy_work_end_to_end() {
+    let dir = temp_repo("ai-sync");
+    fs::create_dir_all(&dir).unwrap();
+
+    let sync_out = Command::new(bin_path())
+        .args(["ai", "sync", "--out", &dir.to_string_lossy()])
+        .output()
+        .unwrap();
+    assert_eq!(sync_out.status.code(), Some(0));
+
+    let check_ok = Command::new(bin_path())
+        .args(["ai", "sync", "--check", "--out", &dir.to_string_lossy()])
+        .output()
+        .unwrap();
+    assert_eq!(check_ok.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&check_ok.stdout).contains("OK:"));
+
+    fs::write(dir.join("plugin.json"), "{}").unwrap();
+    let check_drift = Command::new(bin_path())
+        .args(["ai", "sync", "--check", "--out", &dir.to_string_lossy()])
+        .output()
+        .unwrap();
+    assert_eq!(check_drift.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&check_drift.stdout).contains("DRIFT DETECTED"));
+
+    let packet = Command::new(bin_path())
+        .args(["ai", "review-copy"])
+        .output()
+        .unwrap();
+    assert_eq!(packet.status.code(), Some(0));
+    let pkt = String::from_utf8_lossy(&packet.stdout);
+    assert!(pkt.contains("RUST_PROD_UNWRAP"));
+    assert!(pkt.contains("GO_IGNORED_ERROR"));
+    assert!(pkt.contains("TS_EXPLICIT_ANY"));
+    assert!(pkt.contains("WIRE_EXHAUSTIVE_DESTRUCTURE"));
+
+    let _ = fs::remove_dir_all(&dir);
+}

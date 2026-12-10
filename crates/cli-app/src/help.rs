@@ -12,8 +12,28 @@ pub fn help_text(topic: Option<&str>) -> &'static str {
         Some("waive") => HELP_WAIVE,
         Some("deps") => HELP_DEPS,
         Some("timings") => HELP_TIMINGS,
+        Some("ai") => HELP_AI,
+        Some("mcp") => HELP_MCP,
         _ => HELP_ROOT,
     }
+}
+
+/// Complete list of `(command_topic, help_text)` pages inspected by `deslop ai review-copy`.
+#[must_use]
+pub const fn all_help_pages() -> &'static [(&'static str, &'static str)] {
+    &[
+        ("root", HELP_ROOT),
+        ("doctor", HELP_DOCTOR),
+        ("init", HELP_INIT),
+        ("check", HELP_CHECK),
+        ("gate", HELP_GATE),
+        ("inspect", HELP_INSPECT),
+        ("waive", HELP_WAIVE),
+        ("deps", HELP_DEPS),
+        ("timings", HELP_TIMINGS),
+        ("ai", HELP_AI),
+        ("mcp", HELP_MCP),
+    ]
 }
 
 const HELP_ROOT: &str = "\
@@ -33,12 +53,15 @@ LIFECYCLE COMMANDS (in workflow order)
   waive     [exception]  Record a justified, optionally expiring rule exception in .deslop/waivers.json
   deps      [build]      Inspect Cargo.lock for duplicate crate versions and native OpenSSL deps
   timings   [build]      Analyze `cargo build --timings` HTML and highlight slow duplicate crates
+  ai        [harness]    Generate/check multi-agent plugin files or print copy-review packet
+  mcp       [agent]      Run the stdio JSON-RPC 2.0 MCP server for coding agents
 
 EXAMPLES
   deslop doctor
   deslop check --changed --strict
   deslop gate --phase post-build --receipt .deslop/receipt.json
   deslop inspect --diff base-receipt.json .deslop/receipt.json
+  deslop ai sync --check
 
 Run `deslop <command> --help` for detailed flags and examples for any command.
 ";
@@ -143,4 +166,25 @@ FLAGS
   --file <path>  Explicit path to cargo-timing*.html (auto-discovers from CARGO_TARGET_DIR otherwise)
   --cwd <dir>    Target repository directory (default: current directory)
   --json         Emit JSON report
+";
+
+const HELP_AI: &str = "\
+deslop ai — sync multi-agent harness plugins and prepare blinded copy-clarity reviews
+
+USAGE
+  deslop ai sync [--check] [--out <dir>] [--json]
+  deslop ai review-copy [--json]
+
+SUBCOMMANDS
+  sync         Generate (or verify with --check) plugin manifests, skills, Codex openai.yaml policies,
+               and agent files for Antigravity, Claude Code, Codex, and Cursor
+  review-copy  Print all CLI help, rules, principles, and skills as one packet for blind third-party review
+";
+
+const HELP_MCP: &str = "\
+deslop mcp — start the zero-dependency stdio JSON-RPC 2.0 MCP server
+
+WHAT IT EXPOSES
+  Exposes deslop_doctor, deslop_check, deslop_gate, deslop_inspect, deslop_waive,
+  deslop_deps, deslop_ai_sync, and deslop_review_copy over newline-delimited stdio JSON-RPC.
 ";

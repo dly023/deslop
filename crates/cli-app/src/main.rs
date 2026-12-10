@@ -2,7 +2,9 @@
 
 mod args;
 mod commands;
+mod commands_ai;
 mod help;
+mod io_out;
 
 use std::process::ExitCode;
 
