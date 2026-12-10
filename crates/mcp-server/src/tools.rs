@@ -83,7 +83,12 @@ fn run_doctor_tool(root: &Path, packs: &[&dyn LanguagePack]) -> ToolCallResult {
     let blocking = checks.iter().any(|c| c.level == ProbeLevel::Blocking);
     let mut text = String::from("=== Environment Doctor ===\n");
     for c in &checks {
-        text.push_str(&format!("[{:?}] {}: {}\n", c.level, c.name, c.observation));
+        let tag = match c.level {
+            ProbeLevel::Healthy => "OK",
+            ProbeLevel::Degraded => "OPTIONAL",
+            ProbeLevel::Blocking => "BLOCKING",
+        };
+        text.push_str(&format!("[{tag}] {}: {}\n", c.name, c.observation));
         if !c.action.is_empty() {
             text.push_str(&format!("  Action: {}\n", c.action));
         }
@@ -105,10 +110,15 @@ fn run_check_tool(
     let strict = args
         .and_then(|m| m.get("strict"))
         .is_some_and(|v| matches!(v, Value::Bool(true)));
-    let lang = args
-        .and_then(|m| m.get("lang"))
-        .and_then(Value::as_str)
-        .and_then(Lang::parse);
+    let lang = match parse_opt_lang(args) {
+        Ok(l) => l,
+        Err(msg) => {
+            return ToolCallResult {
+                text: msg,
+                is_error: true,
+            };
+        }
+    };
 
     let mut opts = CheckOptions::default_now();
     opts.scope = if changed {
@@ -138,18 +148,32 @@ fn run_gate_tool(
     args: Option<&BTreeMap<String, Value>>,
     packs: &[&dyn LanguagePack],
 ) -> ToolCallResult {
-    let phase = args
-        .and_then(|m| m.get("phase"))
-        .and_then(Value::as_str)
-        .and_then(Phase::parse)
-        .unwrap_or(Phase::PostBuild);
+    let phase = match args.and_then(|m| m.get("phase")).and_then(Value::as_str) {
+        Some(raw) if !raw.trim().is_empty() => match Phase::parse(raw) {
+            Some(Phase::Init) | None => {
+                return ToolCallResult {
+                    text: format!(
+                        "Unknown or unsupported phase '{raw}' for `deslop_gate`. Expected: pre-commit, post-build, or pre-pr. (Use `deslop_doctor` for toolchain diagnostics.)"
+                    ),
+                    is_error: true,
+                };
+            }
+            Some(p) => p,
+        },
+        _ => Phase::PostBuild,
+    };
     let strict = args
         .and_then(|m| m.get("strict"))
         .is_some_and(|v| matches!(v, Value::Bool(true)));
-    let lang = args
-        .and_then(|m| m.get("lang"))
-        .and_then(Value::as_str)
-        .and_then(Lang::parse);
+    let lang = match parse_opt_lang(args) {
+        Ok(l) => l,
+        Err(msg) => {
+            return ToolCallResult {
+                text: msg,
+                is_error: true,
+            };
+        }
+    };
     let receipt = args
         .and_then(|m| m.get("receipt"))
         .and_then(Value::as_str)
@@ -179,51 +203,79 @@ fn run_gate_tool(
 }
 
 fn run_inspect_tool(root: &Path, args: Option<&BTreeMap<String, Value>>) -> ToolCallResult {
-    let base = args.and_then(|m| m.get("base")).and_then(Value::as_str);
-    let head = args.and_then(|m| m.get("head")).and_then(Value::as_str);
-    if let (Some(b), Some(h)) = (base, head) {
-        let Ok(base_raw) = fs::read_to_string(root.join(b)) else {
-            return ToolCallResult {
-                text: format!("Could not read base receipt '{b}'."),
-                is_error: true,
-            };
-        };
-        let Ok(head_raw) = fs::read_to_string(root.join(h)) else {
-            return ToolCallResult {
-                text: format!("Could not read head receipt '{h}'."),
-                is_error: true,
-            };
-        };
-        match (receipt_from_json(&base_raw), receipt_from_json(&head_raw)) {
-            (Ok(br), Ok(hr)) => {
-                let d = diff_receipts(&br, &hr);
-                ToolCallResult {
-                    text: format!("{}\n{}", render_diff_human(&d), diff_to_json(&d)),
-                    is_error: d.regressed,
+    let base = args
+        .and_then(|m| m.get("base"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty());
+    let head = args
+        .and_then(|m| m.get("head"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty());
+    match (base, head) {
+        (Some(b), Some(h)) => {
+            let base_raw = match fs::read_to_string(root.join(b)) {
+                Ok(s) => s,
+                Err(err) => {
+                    return ToolCallResult {
+                        text: format!(
+                            "Could not read base receipt '{b}': {err}. Generate a receipt first with `deslop_gate` (`receipt` parameter)."
+                        ),
+                        is_error: true,
+                    };
                 }
+            };
+            let head_raw = match fs::read_to_string(root.join(h)) {
+                Ok(s) => s,
+                Err(err) => {
+                    return ToolCallResult {
+                        text: format!(
+                            "Could not read head receipt '{h}': {err}. Generate a receipt first with `deslop_gate` (`receipt` parameter)."
+                        ),
+                        is_error: true,
+                    };
+                }
+            };
+            match (receipt_from_json(&base_raw), receipt_from_json(&head_raw)) {
+                (Ok(br), Ok(hr)) => {
+                    let d = diff_receipts(&br, &hr);
+                    ToolCallResult {
+                        text: format!("{}\n{}", render_diff_human(&d), diff_to_json(&d)),
+                        is_error: d.regressed,
+                    }
+                }
+                (Err(e), _) | (_, Err(e)) => ToolCallResult {
+                    text: format!(
+                        "Malformed receipt JSON: {e} Generate a valid receipt first with `deslop_gate` (`receipt` parameter)."
+                    ),
+                    is_error: true,
+                },
             }
-            (Err(e), _) | (_, Err(e)) => ToolCallResult {
-                text: format!("Malformed receipt JSON: {e}"),
-                is_error: true,
-            },
         }
-    } else {
-        let rel = args
-            .and_then(|m| m.get("receipt"))
-            .and_then(Value::as_str)
-            .unwrap_or(".deslop/receipt.json");
-        match fs::read_to_string(root.join(rel)).and_then(|s| {
-            receipt_from_json(&s)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
-        }) {
-            Ok(rec) => ToolCallResult {
-                text: render_receipt_human(&rec),
-                is_error: false,
-            },
-            Err(err) => ToolCallResult {
-                text: format!("Could not inspect receipt '{rel}': {err}"),
-                is_error: true,
-            },
+        (Some(_), None) | (None, Some(_)) => ToolCallResult {
+            text: "Both `base` and `head` receipt paths are required to diff receipts; omit both to inspect a single `receipt`."
+                .to_string(),
+            is_error: true,
+        },
+        (None, None) => {
+            let rel = args
+                .and_then(|m| m.get("receipt"))
+                .and_then(Value::as_str)
+                .unwrap_or(".deslop/receipt.json");
+            match fs::read_to_string(root.join(rel)).and_then(|s| {
+                receipt_from_json(&s)
+                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+            }) {
+                Ok(rec) => ToolCallResult {
+                    text: render_receipt_human(&rec),
+                    is_error: false,
+                },
+                Err(err) => ToolCallResult {
+                    text: format!(
+                        "Could not inspect receipt '{rel}': {err}. Generate a receipt first with `deslop_gate` (`receipt` parameter)."
+                    ),
+                    is_error: true,
+                },
+            }
         }
     }
 }
@@ -276,12 +328,23 @@ fn run_deps_tool(root: &Path) -> ToolCallResult {
             for (k, v) in rep.duplicate_crates {
                 dups.insert(k, Value::Array(v.into_iter().map(Value::Str).collect()));
             }
+            let tls: Vec<Value> = rep
+                .native_tls_crates
+                .into_iter()
+                .map(|(name, version)| {
+                    let mut entry = BTreeMap::new();
+                    entry.insert("name".to_string(), Value::Str(name));
+                    entry.insert("version".to_string(), Value::Str(version));
+                    Value::Object(entry)
+                })
+                .collect();
             let mut m = BTreeMap::new();
             m.insert(
                 "total_packages".to_string(),
                 int_from_usize(rep.total_packages),
             );
             m.insert("duplicate_crates".to_string(), Value::Object(dups));
+            m.insert("native_tls_crates".to_string(), Value::Array(tls));
             ToolCallResult {
                 text: to_json_string(&Value::Object(m), JsonStyle::Pretty),
                 is_error: false,
@@ -304,20 +367,43 @@ fn run_ai_sync_tool(root: &Path, args: Option<&BTreeMap<String, Value>>) -> Tool
         SyncMode::Write
     };
     match sync_harnesses(root, mode) {
-        Ok(rep) => ToolCallResult {
-            text: format!(
-                "in_sync={}, total={}, written={}, drifted={}, unchanged={}",
-                rep.in_sync,
-                rep.total_files,
-                rep.written.len(),
-                rep.drifted.len(),
-                rep.unchanged
-            ),
-            is_error: !rep.in_sync,
-        },
+        Ok(rep) => {
+            let drift_note = if rep.drifted.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "\nDrifted files: {}. Re-run `deslop_ai_sync` with `check: false` to regenerate them.",
+                    rep.drifted.join(", ")
+                )
+            };
+            ToolCallResult {
+                text: format!(
+                    "in_sync={}, total={}, written={}, drifted={}, unchanged={}{drift_note}",
+                    rep.in_sync,
+                    rep.total_files,
+                    rep.written.len(),
+                    rep.drifted.len(),
+                    rep.unchanged
+                ),
+                is_error: !rep.in_sync,
+            }
+        }
         Err(err) => ToolCallResult {
             text: err,
             is_error: true,
         },
     }
+}
+
+fn parse_opt_lang(args: Option<&BTreeMap<String, Value>>) -> Result<Option<Lang>, String> {
+    let Some(raw) = args
+        .and_then(|m| m.get("lang"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    else {
+        return Ok(None);
+    };
+    Lang::parse(raw).map(Some).ok_or_else(|| {
+        format!("Unknown language '{raw}' for `lang`. Supported: rust, go, typescript, ts, wire.")
+    })
 }

@@ -54,10 +54,12 @@ pub fn render_gate_human(steps: &[StepResult], receipt: &VerificationReceipt) ->
 #[must_use]
 pub fn render_receipt_human(receipt: &VerificationReceipt) -> String {
     let mut out = String::new();
-    let trust_badge = if receipt.status == Status::Fail {
+    let trust_badge = if receipt.status == Status::Fail && receipt.tainted {
+        "FAILED (and TAINTED — see reasons below)"
+    } else if receipt.status == Status::Fail {
         "FAILED"
     } else if receipt.tainted {
-        "TAINTED (warnings/shortcuts present — see reasons below)"
+        "TAINTED (incomplete verification, uncommitted edits, or manual safety assumptions — see reasons below)"
     } else {
         "CLEAN (UNTAINTED — all checks ran on committed code with zero waivers)"
     };
@@ -96,13 +98,19 @@ pub fn render_receipt_human(receipt: &VerificationReceipt) -> String {
 #[must_use]
 pub fn render_diff_human(diff: &ReceiptDiff) -> String {
     let mut out = String::new();
+    let base_sha = diff.base_git_head.as_deref().unwrap_or("(unknown)");
+    let head_sha = diff.head_git_head.as_deref().unwrap_or("(unknown)");
     if diff.regressed {
-        out.push_str("Receipt Diff: REGRESSION DETECTED\n");
+        out.push_str(&format!(
+            "Receipt Diff: REGRESSION DETECTED (base={base_sha} -> head={head_sha})\n"
+        ));
         for reason in &diff.regression_reasons {
             out.push_str(&format!("  - {}\n", sanitize_terminal_text(reason)));
         }
     } else {
-        out.push_str("Receipt Diff: OK (no regressions in errors, warnings, waivers, unsafe code, or missing checks)\n");
+        out.push_str(&format!(
+            "Receipt Diff: OK (base={base_sha} -> head={head_sha}; no regressions in errors, warnings, waivers, unsafe code, or missing checks)\n"
+        ));
     }
     out
 }
@@ -146,7 +154,7 @@ fn render_check_human(findings: &[Finding], summary: &AuditSummary) -> String {
         summary.score
     ));
     if summary.errors > 0 || summary.warnings > 0 {
-        out.push_str("Next step: Fix each finding using its 'Fix' line, or justify a temporary exception with `deslop waive <RULE_ID> --reason \"...\"`.\n");
+        out.push_str("Next step: Fix each finding using its 'Fix' line. For genuinely unavoidable static rule exceptions (never expired/invalid waivers), record a temporary waiver with `deslop waive <RULE_ID> --reason \"<concrete invariant >= 12 chars>\"` (note: active waivers mark receipts TAINTED).\n");
     }
     out
 }

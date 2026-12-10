@@ -62,7 +62,7 @@ pub fn handle_jsonrpc_line(line: &str, cli_helps: &[(&str, &str)]) -> Option<Str
         return Some(error_response(
             Value::Null,
             -32600,
-            "JSON-RPC request must be an object.",
+            "JSON-RPC request must be an object. Expected e.g. {\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}.",
         ));
     };
 
@@ -72,7 +72,7 @@ pub fn handle_jsonrpc_line(line: &str, cli_helps: &[(&str, &str)]) -> Option<Str
             error_response(
                 req_id,
                 -32600,
-                "JSON-RPC request is missing string 'method'.",
+                "JSON-RPC request is missing string 'method'. Expected e.g. {\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}.",
             )
         });
     };
@@ -93,7 +93,7 @@ pub fn handle_jsonrpc_line(line: &str, cli_helps: &[(&str, &str)]) -> Option<Str
                 return Some(error_response(
                     req_id,
                     -32602,
-                    "Missing tool 'name' inside tools/call params.",
+                    "Missing tool 'name' inside tools/call params. Expected e.g. {\"name\":\"deslop_check\",\"arguments\":{}}.",
                 ));
             }
             let arguments = params

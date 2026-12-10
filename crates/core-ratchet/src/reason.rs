@@ -42,7 +42,7 @@ pub fn validate_reason(raw: &str) -> Result<(), String> {
             .any(|needle| normalized.contains(needle))
     {
         return Err(format!(
-            "Reason '{cleaned}' is a placeholder justification. Explain why this code is actually safe or why the exception is unavoidable instead of writing generic words like 'todo', 'temp', or 'needed'."
+            "Reason '{cleaned}' is a placeholder justification (such as 'todo', 'temp', 'needed', or 'will fix'). State the concrete invariant, external constraint, or tracking ticket explaining why this exception is safe today."
         ));
     }
 

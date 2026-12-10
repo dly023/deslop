@@ -84,7 +84,7 @@ pub fn build_receipt(input: ReceiptInput) -> VerificationReceipt {
     }
     if input.assumptions.expired_waivers > 0 {
         taint_reasons.push(format!(
-            "{} rule waiver(s) have expired past their deadline.",
+            "{} rule waiver(s) have expired past their deadline. Fix the underlying finding and delete the entry from .deslop/waivers.json (or update expires_on / re-run `deslop waive`).",
             input.assumptions.expired_waivers
         ));
     }
@@ -96,19 +96,19 @@ pub fn build_receipt(input: ReceiptInput) -> VerificationReceipt {
     }
     if input.assumptions.unsafe_blocks > 0 {
         taint_reasons.push(format!(
-            "{} `unsafe` block(s) in production code rely on manual safety invariants.",
+            "{} `unsafe` block(s) in production code rely on manual safety invariants. Audit adjacent `// SAFETY:` comments or remove unnecessary low-level blocks before merging.",
             input.assumptions.unsafe_blocks
         ));
     }
     if input.assumptions.ffi_externs > 0 {
         taint_reasons.push(format!(
-            "{} `extern` foreign-function boundary(ies) exist outside Rust's safety guarantees.",
+            "{} `extern` foreign-function boundary(ies) exist outside Rust's safety guarantees. Audit adjacent `// SAFETY:` comments or minimize FFI exposure before merging.",
             input.assumptions.ffi_externs
         ));
     }
     if input.assumptions.inline_asm > 0 {
         taint_reasons.push(format!(
-            "{} inline assembly block(s) exist outside compiler verification.",
+            "{} inline assembly block(s) exist outside compiler verification. Audit adjacent `// SAFETY:` invariants or replace with safe portable Rust before merging.",
             input.assumptions.inline_asm
         ));
     }
@@ -273,11 +273,11 @@ pub fn receipt_from_json(raw: &str) -> Result<VerificationReceipt, String> {
     let assumptions_obj = obj
         .get("assumptions")
         .and_then(Value::as_object)
-        .ok_or_else(|| "Receipt JSON is missing the 'assumptions' object.".to_string())?;
+        .ok_or_else(|| "Receipt JSON is missing the 'assumptions' object. Generate a valid receipt with `deslop gate --receipt <path>`.".to_string())?;
     let audit_obj = obj
         .get("audit")
         .and_then(Value::as_object)
-        .ok_or_else(|| "Receipt JSON is missing the 'audit' object.".to_string())?;
+        .ok_or_else(|| "Receipt JSON is missing the 'audit' object. Generate a valid receipt with `deslop gate --receipt <path>`.".to_string())?;
 
     let schema_raw = obj
         .get("schema_version")
@@ -306,7 +306,7 @@ pub fn receipt_from_json(raw: &str) -> Result<VerificationReceipt, String> {
         status,
         tainted: match obj.get("tainted") {
             Some(Value::Bool(b)) => *b,
-            _ => return Err("Receipt JSON is missing boolean 'tainted'.".to_string()),
+            _ => return Err("Receipt JSON is missing boolean 'tainted'. Generate a valid receipt with `deslop gate --receipt <path>`.".to_string()),
         },
         taint_reasons: read_str_vec(obj.get("taint_reasons")),
         verified_steps: read_str_vec(obj.get("verified_steps")),
@@ -349,7 +349,7 @@ fn str_map_value(map: &BTreeMap<String, String>) -> Value {
 fn req_str<'a>(obj: &'a BTreeMap<String, Value>, key: &str) -> Result<&'a str, String> {
     obj.get(key)
         .and_then(Value::as_str)
-        .ok_or_else(|| format!("Receipt JSON is missing string field '{key}'."))
+        .ok_or_else(|| format!("Receipt JSON is missing string field '{key}'. Generate a valid receipt with `deslop gate --receipt <path>`."))
 }
 
 fn read_str_vec(val: Option<&Value>) -> Vec<String> {

@@ -27,7 +27,7 @@ pub const CORE_RULES: &[RuleSpec] = &[
         lang: Lang::Agnostic,
         layer: Layer::StaticD0,
         default_severity: Severity::Warning,
-        summary: "Production source file exceeds the configured line budget.",
+        summary: "Production source file exceeds `max_prod_file_lines` in `deslop.toml` (default: 800 lines).",
         why: "Monolithic files accumulate unrelated responsibilities, slow reviews, and obscure bugs.",
         fix: "Split cohesive responsibilities into smaller focused modules under the same domain directory.",
     },
@@ -47,7 +47,7 @@ pub const CORE_RULES: &[RuleSpec] = &[
         default_severity: Severity::Error,
         summary: "Direct non-atomic write to a credential, token, or config file.",
         why: "A crash or power loss mid-write leaves a truncated or corrupted secret/config file on disk.",
-        fix: "Write to a sibling temporary file, flush to disk, and atomically rename into place (use `core_contract::fs_util::atomic_write`).",
+        fix: "Write to a sibling temporary file in the same directory, flush/fsync to disk, and atomically rename into place.",
     },
     RuleSpec {
         id: "CORE_CRYPTIC_ERROR_COPY",
@@ -65,7 +65,7 @@ pub const CORE_RULES: &[RuleSpec] = &[
         default_severity: Severity::Error,
         summary: "Workspace crate dependency violates layer ordering or introduces a dependency cycle.",
         why: "Upward or cyclic crate edges break modular architecture and cause unnecessary rebuild cascades.",
-        fix: "Move shared contracts downward into a `core-*` crate so dependencies only point to lower layers.",
+        fix: "Move shared contracts into a lower-layer crate matching `layer_order` in `deslop.toml` so dependencies only point downward without cycles.",
     },
     RuleSpec {
         id: "CORE_EXPIRED_WAIVER",

@@ -274,3 +274,38 @@ fn cli_ai_sync_check_and_review_copy_work_end_to_end() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_validation_and_deps_tls_regression_guards() {
+    let bad_phase = Command::new(bin_path())
+        .args(["gate", "--phase", "init"])
+        .output()
+        .unwrap();
+    assert_eq!(bad_phase.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&bad_phase.stderr).contains("pre-commit"));
+
+    let bad_inspect = Command::new(bin_path())
+        .args(["inspect", "a.json", "b.json"])
+        .output()
+        .unwrap();
+    assert_eq!(bad_inspect.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&bad_inspect.stderr).contains("--diff"));
+
+    let dir = temp_repo("deps-tls");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("Cargo.lock"),
+        "version = 3\n\n[[package]]\nname = \"openssl-sys\"\nversion = \"0.9.102\"\n",
+    )
+    .unwrap();
+    let deps = Command::new(bin_path())
+        .args(["deps", "--json", "--cwd", &dir.to_string_lossy()])
+        .output()
+        .unwrap();
+    assert_eq!(deps.status.code(), Some(0));
+    let out = String::from_utf8_lossy(&deps.stdout);
+    assert!(out.contains("native_tls_crates"));
+    assert!(out.contains("openssl-sys"));
+
+    let _ = fs::remove_dir_all(&dir);
+}

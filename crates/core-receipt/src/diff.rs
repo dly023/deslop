@@ -90,40 +90,42 @@ pub fn diff_receipts(base: &VerificationReceipt, head: &VerificationReceipt) -> 
     }
     if allow_attributes_delta > 0 {
         regression_reasons.push(format!(
-            "Lint #[allow] suppressions increased by +{allow_attributes_delta}."
+            "Lint #[allow] suppressions increased by +{allow_attributes_delta}. Fix the underlying lint or replace #[allow] with a narrowly scoped `#[expect(..., reason = \"...\")]`."
         ));
     }
     if unsafe_blocks_delta > 0 {
         regression_reasons.push(format!(
-            "Production `unsafe` blocks increased by +{unsafe_blocks_delta}."
+            "Production `unsafe` blocks increased by +{unsafe_blocks_delta}. Audit adjacent `// SAFETY:` invariants or remove the `unsafe` block before merging."
         ));
     }
     if ffi_externs_delta > 0 {
         regression_reasons.push(format!(
-            "Production `extern` FFI boundaries increased by +{ffi_externs_delta}."
+            "Production `extern` foreign-function (FFI) boundaries increased by +{ffi_externs_delta}. Audit adjacent `// SAFETY:` invariants or minimize FFI exposure before merging."
         ));
     }
     if inline_asm_delta > 0 {
         regression_reasons.push(format!(
-            "Inline assembly blocks increased by +{inline_asm_delta}."
+            "Inline assembly blocks increased by +{inline_asm_delta}. Audit adjacent `// SAFETY:` invariants or replace with safe portable code before merging."
         ));
     }
     if skipped_steps_delta > 0 {
         regression_reasons.push(format!(
-            "Skipped gate steps increased by +{skipped_steps_delta}."
+            "Skipped gate steps increased by +{skipped_steps_delta}. Re-run `deslop gate` without `--skip`."
         ));
     }
     if degraded_steps_delta > 0 {
         regression_reasons.push(format!(
-            "Degraded gate steps increased by +{degraded_steps_delta}."
+            "Degraded gate steps increased by +{degraded_steps_delta}. Run `deslop doctor` to install the missing tool(s) and re-run `deslop gate`."
         ));
     }
     if errors_delta > 0 {
-        regression_reasons.push(format!("Static audit errors increased by +{errors_delta}."));
+        regression_reasons.push(format!(
+            "Static audit errors increased by +{errors_delta}. Run `deslop check` to inspect and fix each finding."
+        ));
     }
     if warnings_delta > 0 {
         regression_reasons.push(format!(
-            "Static audit warnings increased by +{warnings_delta}."
+            "Static audit warnings increased by +{warnings_delta}. Run `deslop check` to inspect and fix each warning."
         ));
     }
 

@@ -20,7 +20,7 @@ pub const TS_RULES: &[RuleSpec] = &[
         default_severity: Severity::Error,
         summary: "`@ts-ignore`, `@ts-nocheck`, `@ts-expect-error`, or `eslint-disable` has no concrete explanation.",
         why: "Unexplained suppressions let real compiler and linter failures rot unnoticed across refactors.",
-        fix: "Fix the underlying type/lint error, or prefer `@ts-expect-error -- <reason >= 12 chars>` explaining the external constraint.",
+        fix: "Fix the underlying error, or write `// @ts-expect-error -- <reason >= 12 chars>` or `// eslint-disable-next-line <rule> -- <reason >= 12 chars>`.",
     },
     RuleSpec {
         id: "TS_EMPTY_CATCH",
@@ -65,7 +65,7 @@ pub const TS_RULES: &[RuleSpec] = &[
         default_severity: Severity::Warning,
         summary: "Calls `.sort()` without an explicit comparator function.",
         why: "JavaScript `Array.prototype.sort()` converts items to UTF-16 strings by default (`[10, 2].sort()` produces `[10, 2]`) and mutates the array in place.",
-        fix: "Pass a comparator (`items.toSorted((a, b) => a - b)` or `(a, b) => a.localeCompare(b)`) to make ordering explicit.",
+        fix: "Pass a comparator (`items.toSorted((a, b) => a - b)` or `items.slice().sort((a, b) => a - b)` on older runtimes).",
     },
     RuleSpec {
         id: "TS_ASYNC_NO_AWAIT",

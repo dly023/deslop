@@ -8,32 +8,32 @@ pub(crate) fn tool_definitions() -> Value {
     let specs = [
         (
             "deslop_doctor",
-            "Check installed toolchains (Rust/Go/TS) and conflicting RUSTC_WRAPPER settings.",
+            "Check installed toolchains (Rust/Go/TypeScript) and conflicting RUSTC_WRAPPER compiler-cache settings.",
             schema_cwd_only(),
         ),
         (
             "deslop_check",
-            "Run sub-second deterministic static D0 checks across Rust, Go, TypeScript, and Wire contracts.",
+            "Run sub-second static checks (layer D0, zero compiler or AI) across Rust, Go, TypeScript, and Wire contracts.",
             schema_check(),
         ),
         (
             "deslop_gate",
-            "Run static D0 + compiler/linter D1 gate and optionally write a verification receipt.",
+            "Run static checks (D0) plus compiler/linter/test checks (D1) and optionally write a verification receipt.",
             schema_gate(),
         ),
         (
             "deslop_inspect",
-            "Read a verification receipt or diff base vs. head receipts for regressions.",
+            "Read a single verification receipt (read-only) or diff base vs. head receipts for regressions.",
             schema_inspect(),
         ),
         (
             "deslop_waive",
-            "Record a justified rule exception in .deslop/waivers.json (rejects trivial placeholders).",
+            "Record a justified rule exception in .deslop/waivers.json (rejects trivial placeholders; marks receipts TAINTED).",
             schema_waive(),
         ),
         (
             "deslop_deps",
-            "Analyze Cargo.lock for duplicate crate versions and native OpenSSL dependencies.",
+            "Analyze Cargo.lock for duplicate crate versions and native C TLS/OpenSSL crates (such as openssl-sys / native-tls).",
             schema_cwd_only(),
         ),
         (
@@ -76,14 +76,22 @@ fn schema_cwd_only() -> Value {
 fn schema_check() -> Value {
     obj_schema(
         &[
-            ("cwd", "string", "Repository directory path (default '.')"),
+            ("cwd", "string", "Repository directory path (default: '.')"),
             (
                 "lang",
                 "string",
-                "Optional filter: rust, go, typescript, or wire",
+                "Optional language filter: rust, go, typescript, ts, or wire (default: all languages)",
             ),
-            ("changed", "boolean", "Only scan uncommitted files"),
-            ("strict", "boolean", "Fail on warnings as well as errors"),
+            (
+                "changed",
+                "boolean",
+                "Only scan uncommitted files (default: false)",
+            ),
+            (
+                "strict",
+                "boolean",
+                "Treat warnings as errors when setting isError (default: false)",
+            ),
         ],
         &[],
     )
@@ -92,22 +100,26 @@ fn schema_check() -> Value {
 fn schema_gate() -> Value {
     obj_schema(
         &[
-            ("cwd", "string", "Repository directory path (default '.')"),
+            ("cwd", "string", "Repository directory path (default: '.')"),
             (
                 "phase",
                 "string",
-                "pre-commit or post-build (default post-build)",
+                "Verification phase: pre-commit (static checks only), post-build (static + compiler/linter/test checks), or pre-pr (default: post-build)",
             ),
-            ("lang", "string", "Optional language filter"),
+            (
+                "lang",
+                "string",
+                "Optional language filter: rust, go, typescript, ts, or wire (default: auto-detect all languages)",
+            ),
             (
                 "strict",
                 "boolean",
-                "Fail on warnings or missing optional tools",
+                "Fail on warnings or degraded steps when optional tools are missing (default: false)",
             ),
             (
                 "receipt",
                 "string",
-                "Optional path to write verification receipt JSON",
+                "Optional relative path to write verification receipt JSON (default: omitted; no file written unless set)",
             ),
         ],
         &[],
@@ -117,10 +129,22 @@ fn schema_gate() -> Value {
 fn schema_inspect() -> Value {
     obj_schema(
         &[
-            ("cwd", "string", "Repository directory path (default '.')"),
-            ("receipt", "string", "Single receipt path to inspect"),
-            ("base", "string", "Base receipt path when diffing"),
-            ("head", "string", "Head receipt path when diffing"),
+            ("cwd", "string", "Repository directory path (default: '.')"),
+            (
+                "receipt",
+                "string",
+                "Single receipt path to inspect (default: '.deslop/receipt.json'; read-only, returns isError: false unless unreadable/malformed)",
+            ),
+            (
+                "base",
+                "string",
+                "Base receipt path for diffing (must be provided together with 'head'; overrides 'receipt')",
+            ),
+            (
+                "head",
+                "string",
+                "Head receipt path for diffing (must be provided together with 'base'; overrides 'receipt')",
+            ),
         ],
         &[],
     )
@@ -129,14 +153,22 @@ fn schema_inspect() -> Value {
 fn schema_waive() -> Value {
     obj_schema(
         &[
-            ("cwd", "string", "Repository directory path (default '.')"),
-            ("rule", "string", "Exact rule ID to waive"),
+            ("cwd", "string", "Repository directory path (default: '.')"),
+            (
+                "rule",
+                "string",
+                "Exact rule ID to waive (active waivers mark receipts TAINTED)",
+            ),
             (
                 "reason",
                 "string",
-                "Substantive technical reason (>= 12 chars)",
+                "Substantive technical reason (>= 12 chars, non-placeholder)",
             ),
-            ("file", "string", "Optional file scope restriction"),
+            (
+                "file",
+                "string",
+                "Optional workspace-relative POSIX file path limiting this waiver",
+            ),
             (
                 "expires_on",
                 "string",
@@ -150,11 +182,11 @@ fn schema_waive() -> Value {
 fn schema_ai_sync() -> Value {
     obj_schema(
         &[
-            ("cwd", "string", "Target directory path (default '.')"),
+            ("cwd", "string", "Target directory path (default: '.')"),
             (
                 "check",
                 "boolean",
-                "Check drift read-only without writing files",
+                "Check drift read-only without writing files (default: false)",
             ),
         ],
         &[],

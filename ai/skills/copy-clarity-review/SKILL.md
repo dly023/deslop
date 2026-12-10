@@ -10,7 +10,7 @@ Use this workflow after modifying user-facing messages, CLI help text, diagnosti
 
 1. **Generate the complete copy review packet** (single source of truth straight from compiled code):
    ```bash
-   deslop ai review-copy > /tmp/deslop-copy-packet.md
+   deslop ai review-copy > deslop-copy-packet.md   # save outside git, e.g. /tmp/deslop-copy-packet.md on macOS/Linux
    ```
 2. **Spawn an independent third-party subagent**:
    - Launch a fresh subagent using the instructions in `agents/copy-clarity-reviewer.md`.

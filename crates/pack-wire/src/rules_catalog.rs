@@ -9,9 +9,9 @@ pub const WIRE_RULES: &[RuleSpec] = &[
         lang: Lang::CrossWire,
         layer: Layer::StaticD0,
         default_severity: Severity::Error,
-        summary: "Protocol DTO struct destructuring uses wildcard `..`, silently dropping fields across layers.",
-        why: "When a protocol message gains a field, `..` ignores it without a compiler error, causing split-brain defaults and half-wired state.",
-        fix: "Destructure every field of the protocol struct explicitly without `..` so new fields fail compilation until handled.",
+        summary: "Protocol data-transfer object (DTO) struct destructuring uses wildcard `..`, silently dropping fields across layers.",
+        why: "When a protocol message gains a field, `..` ignores it without a compiler error, causing mismatched defaults between producer and consumer.",
+        fix: "Destructure every field of DTO types listed in `wire_dto_types` in `deslop.toml` explicitly without `..`.",
     },
     RuleSpec {
         id: "WIRE_STRINGLY_JSON_SCRAPE",
@@ -19,7 +19,7 @@ pub const WIRE_RULES: &[RuleSpec] = &[
         layer: Layer::StaticD0,
         default_severity: Severity::Warning,
         summary: "Application handler scrapes dynamic JSON via repeated `.get(\"key\").and_then(...)` lookups instead of typed schemas.",
-        why: "Stringly-typed JSON extraction bypasses compile-time protocol parity and hides renamed or missing fields.",
+        why: "Raw string-keyed JSON extraction bypasses compile-time protocol parity and hides renamed or missing fields.",
         fix: "Decode wire payloads into a shared typed contract struct rather than poking raw string keys repeatedly.",
     },
     RuleSpec {
@@ -29,7 +29,7 @@ pub const WIRE_RULES: &[RuleSpec] = &[
         default_severity: Severity::Error,
         summary: "Frontend code calls `fetch(\"/api/...\")` outside the configured typed transport client directory.",
         why: "Ad-hoc `fetch` calls bypass shared request/response types, auth headers, and error normalization.",
-        fix: "Route backend API calls through your typed client module inside `wire_client_dirs`.",
+        fix: "Route backend API calls through your typed client module inside a directory listed in `wire_client_dirs` in `deslop.toml`.",
     },
     RuleSpec {
         id: "WIRE_ORPHAN_EVENT_TOPIC",

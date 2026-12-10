@@ -44,17 +44,18 @@ WHAT IT DOES
   and fake verification passes before they land in git history.
 
 LIFECYCLE COMMANDS (in workflow order)
-  doctor    [init]       Check installed tools and detect conflicting RUSTC_WRAPPER settings
+  doctor    [init]       Check installed tools and conflicting RUSTC_WRAPPER compiler-cache settings
   init      [init]       Preview or write starter clippy.toml, deny.toml, deslop.toml, and hooks
   check     [pre-commit] Run sub-second static checks without compiling or invoking AI
   gate      [post-build] Run static checks + formatter, Clippy, tests, deps, and architecture lints,
-                         and record an honest verification receipt (marked tainted if anything was skipped)
+                         and record an honest receipt (marked TAINTED/untrusted if anything was
+                         skipped, degraded by missing tools, waived, or run on uncommitted edits)
   inspect   [pre-pr]     Read a receipt or diff base vs. head receipts to block silent regressions
   waive     [exception]  Record a justified, optionally expiring rule exception in .deslop/waivers.json
-  deps      [build]      Inspect Cargo.lock for duplicate crate versions and native OpenSSL deps
+  deps      [build]      Inspect Cargo.lock for duplicate crate versions and native C TLS/OpenSSL crates
   timings   [build]      Analyze `cargo build --timings` HTML and highlight slow duplicate crates
   ai        [harness]    Generate/check multi-agent plugin files or print copy-review packet
-  mcp       [agent]      Run the stdio JSON-RPC 2.0 MCP server for coding agents
+  mcp       [agent]      Run the Model Context Protocol (MCP) server over stdio JSON-RPC 2.0
 
 EXAMPLES
   deslop doctor
@@ -70,13 +71,18 @@ const HELP_DOCTOR: &str = "\
 deslop doctor — diagnose local toolchains and build cache conflicts (phase: init)
 
 FLAGS
-  --cwd <dir>   Target repository directory (default: current directory)
+  --cwd <dir>   Target repository directory (default: current directory '.')
   --json        Emit machine-readable JSON instead of human text
 
 WHAT IT CHECKS
   Probes Rust (rustc, cargo, rustfmt, clippy, cargo-deny, cargo-machete, deslop-please),
   Go (go, golangci-lint, go-arch-lint, govulncheck), and TypeScript (bun, node, tsc,
-  oxlint, biome, knip) plus conflicting RUSTC_WRAPPER settings.
+  oxlint, biome, knip) plus conflicting RUSTC_WRAPPER compiler-cache settings.
+
+EXIT CODES
+  0  No blocking issues found (optional linters may still be reported as OPTIONAL)
+  1  Invalid flags or unreadable workspace directory
+  2  One or more blocking toolchain or config issues detected
 ";
 
 const HELP_INIT: &str = "\
@@ -85,7 +91,7 @@ deslop init — preview or install starter guardrails and agent hooks (phase: in
 FLAGS
   --apply       Write missing config files and hook scripts atomically (default: dry-run preview)
   --dry-run     Preview planned changes without modifying disk (default)
-  --cwd <dir>   Target repository directory (default: current directory)
+  --cwd <dir>   Target repository directory (default: current directory '.')
   --json        Emit JSON action plan
 ";
 
@@ -96,11 +102,15 @@ FLAGS
   --changed     Scan only files changed/untracked in git (plus manifests)
   --strict      Treat warnings (not only errors) as a failing exit code (2)
   --lang <l>    Filter to a specific pack: rust, go, typescript (ts), or wire
-  --format <f>  Output format: human (default), json, sarif, or github
+  --format <f>  Output format: human (default), json, sarif (SARIF 2.1.0 for code-scanning tools), or github
   --json        Shorthand for `--format json`
   --sarif       Shorthand for `--format sarif`
   --github      Shorthand for `--format github`
-  --cwd <dir>   Target repository directory (default: current directory)
+  --cwd <dir>   Target repository directory (default: current directory '.')
+
+NOTE
+  Audit Score (0-100 health index = 100 - 15*errors - 5*warnings) is informational; exit
+  codes depend strictly on blocking error counts and `--strict`.
 
 EXIT CODES
   0  Zero blocking errors (and zero warnings under --strict)
@@ -109,29 +119,50 @@ EXIT CODES
 ";
 
 const HELP_GATE: &str = "\
-deslop gate — run full static + compiler verification and emit a trust receipt (phase: post-build)
+deslop gate — run static + compiler verification and emit a trust receipt (phase: post-build)
 
 FLAGS
-  --phase <p>        Verification phase: pre-commit (D0 only) or post-build (D0 + D1, default)
+  --phase <p>        Verification phase: pre-commit (fast static checks only),
+                     post-build (static + compiler/linter/test checks, default),
+                     or pre-pr (same as post-build)
   --strict           Fail (exit 2) on warnings or degraded steps when optional tools are missing
   --fail-fast        Stop running later build steps after the first failing step
-  --skip <csv>       Comma-separated step names to skip (always marks the receipt TAINTED)
+  --skip <csv>       Comma-separated step names to skip (for example `rust_deny,rust_machete`;
+                     run `deslop gate` once to see exact step names). Always marks receipt TAINTED.
   --receipt [path]   Write receipt JSON atomically (defaults to .deslop/receipt.json when flag is given)
-  --lang <l>         Filter language pack (default: auto-detect)
-  --cwd <dir>        Target repository directory (default: current directory)
+  --lang <l>         Filter language pack: rust, go, typescript (ts), or wire (default: auto-detect)
+  --cwd <dir>        Target repository directory (default: current directory '.')
   --json             Emit structured JSON output
+
+EXIT CODES
+  0  All executed gate steps passed (plus zero warnings/degraded steps if `--strict` is set)
+  1  Invalid flags, unsupported phase, or I/O error writing receipt
+  2  One or more gate steps failed (or warnings/degraded steps present under `--strict`)
 ";
 
 const HELP_INSPECT: &str = "\
-deslop inspect — verify whether a gate receipt is clean or detect PR regressions (phase: pre-pr)
+deslop inspect — read a gate receipt or diff base vs. head receipts (phase: pre-pr)
 
 USAGE
-  deslop inspect [path] [--json]
-  deslop inspect --diff <base-receipt.json> <head-receipt.json> [--json]
+  deslop inspect [path] [--cwd <dir>] [--json]
+  deslop inspect --diff <base-receipt.json> <head-receipt.json> [--cwd <dir>] [--json]
+
+FLAGS
+  [path]        Receipt JSON path to read (default: .deslop/receipt.json)
+  --diff <b h>  Compare base receipt vs. head receipt and fail on any regression
+  --cwd <dir>   Target repository directory (default: current directory '.')
+  --json        Emit structured JSON output
 
 WHAT `--diff` BLOCKS (EXIT 2)
-  Fails whenever head introduces any failed step, switches from untainted to tainted,
-  or increases waivers, expired waivers, #[allow] suppressions, unsafe/FFI/asm, or static errors.
+  Fails whenever head has any failing gate step, turns from untainted to tainted, or increases
+  waivers, expired waivers, #[allow] suppressions, unsafe/foreign-function (FFI)/inline assembly,
+  skipped/degraded steps, or static audit errors/warnings.
+
+EXIT CODES
+  0  Single-receipt mode: receipt is readable (read-only view; check Verdict line or use --diff for gating).
+     Diff mode: zero regressions between base and head receipts.
+  1  Invalid flags or missing/malformed receipt JSON
+  2  Diff mode only: one or more regressions detected
 ";
 
 const HELP_WAIVE: &str = "\
@@ -141,30 +172,35 @@ USAGE
   deslop waive <RULE_ID> --reason \"<why this exception is safe (>= 12 chars)>\" [options]
 
 OPTIONS
-  --file <relpath>       Limit waiver to a single workspace-relative file
+  --file <relpath>       Limit waiver to a single workspace-relative POSIX file path
   --expires <YYYY-MM-DD> Automatically fail with CORE_EXPIRED_WAIVER after this date
-  --cwd <dir>            Target repository directory (default: current directory)
+  --cwd <dir>            Target repository directory (default: current directory '.')
   --json                 Emit JSON record
 
 NOTE
   Placeholder reasons like \"fix\", \"todo\", or \"needed\" are rejected. Any active waiver
   marks future receipts TAINTED until the underlying code is fixed cleanly.
+
+EXIT CODES
+  0  Waiver validated and recorded in .deslop/waivers.json
+  1  Unknown rule, trivial reason, invalid date, or corrupt existing waivers file
 ";
 
 const HELP_DEPS: &str = "\
-deslop deps — inspect Cargo.lock for duplicate crate versions and native OpenSSL dependencies
+deslop deps — inspect Cargo.lock for duplicate crate versions and native C TLS/OpenSSL crates (such as openssl-sys / native-tls)
 
 FLAGS
-  --cwd <dir>   Target repository directory (default: current directory)
-  --json        Emit JSON report
+  --cwd <dir>   Target repository directory (default: current directory '.')
+  --json        Emit JSON report (`total_packages`, `duplicate_crates`, `native_tls_crates`)
 ";
 
 const HELP_TIMINGS: &str = "\
 deslop timings — rank slowest crates from `cargo build --timings` and flag duplicate versions
 
 FLAGS
-  --file <path>  Explicit path to cargo-timing*.html (auto-discovers from CARGO_TARGET_DIR otherwise)
-  --cwd <dir>    Target repository directory (default: current directory)
+  --file <path>  Explicit path to cargo-timing*.html (auto-discovers from CARGO_TARGET_DIR or
+                 target/cargo-timings/ otherwise; generate via `cargo build --timings`)
+  --cwd <dir>    Target repository directory (default: current directory '.')
   --json         Emit JSON report
 ";
 
@@ -172,19 +208,29 @@ const HELP_AI: &str = "\
 deslop ai — sync multi-agent harness plugins and prepare blinded copy-clarity reviews
 
 USAGE
-  deslop ai sync [--check] [--out <dir>] [--json]
+  deslop ai sync [--check] [--out <dir> | --cwd <dir>] [--json]
   deslop ai review-copy [--json]
 
+FLAGS
+  --check       Verify generated files match canonical ai/ sources without modifying disk
+  --out <dir>   Output repository directory (alias: `--cwd <dir>`; default: current directory '.')
+  --json        Emit JSON report
+
 SUBCOMMANDS
-  sync         Generate (or verify with --check) plugin manifests, skills, Codex openai.yaml policies,
-               and agent files for Antigravity, Claude Code, Codex, and Cursor
+  sync         Generate (or verify with --check) plugin manifests, skills, Codex invocation policies
+               (agents/openai.yaml), and agent files for Antigravity, Claude Code, Codex, and Cursor
   review-copy  Print all CLI help, rules, principles, and skills as one packet for blind third-party review
+
+EXIT CODES
+  0  Generated files written (or all generated files match canonical ai/ under --check)
+  1  Invalid flags or filesystem I/O error
+  2  Generated files are out of sync under `--check` (re-run `deslop ai sync` without `--check`)
 ";
 
 const HELP_MCP: &str = "\
-deslop mcp — start the zero-dependency stdio JSON-RPC 2.0 MCP server
+deslop mcp — start the Model Context Protocol (MCP) server over newline-delimited stdio JSON-RPC 2.0
 
 WHAT IT EXPOSES
   Exposes deslop_doctor, deslop_check, deslop_gate, deslop_inspect, deslop_waive,
-  deslop_deps, deslop_ai_sync, and deslop_review_copy over newline-delimited stdio JSON-RPC.
+  deslop_deps, deslop_ai_sync, and deslop_review_copy over newline-delimited stdio JSON-RPC 2.0.
 ";

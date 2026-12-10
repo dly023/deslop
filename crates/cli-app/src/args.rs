@@ -218,9 +218,14 @@ fn parse_gate(args: &[String]) -> Result<Command, String> {
             "--cwd" => root = PathBuf::from(req_val(args, &mut i, "--cwd", "gate")?),
             "--phase" => {
                 let raw = req_val(args, &mut i, "--phase", "gate")?;
-                phase = Phase::parse(raw).ok_or_else(|| {
-                    format!("Unknown phase '{raw}' for `--phase`. Expected: pre-commit, post-build, or pre-pr.")
-                })?;
+                phase = match Phase::parse(raw) {
+                    Some(Phase::Init) | None => {
+                        return Err(format!(
+                            "Unknown or unsupported phase '{raw}' for `deslop gate --phase`. Expected: pre-commit, post-build, or pre-pr. (Use `deslop doctor` or `deslop init` for init-phase checks.)"
+                        ));
+                    }
+                    Some(p) => p,
+                };
             }
             "--strict" => strict = StrictMode::Strict,
             "--fail-fast" => fail_fast = FailFastMode::StopOnFailure,
@@ -266,6 +271,7 @@ fn parse_gate(args: &[String]) -> Result<Command, String> {
 fn parse_inspect(args: &[String]) -> Result<Command, String> {
     let mut root = PathBuf::from(".");
     let mut receipt = PathBuf::from(".deslop/receipt.json");
+    let mut receipt_set = false;
     let mut diff: Option<(PathBuf, PathBuf)> = None;
     let mut output = CliOutput::Human;
     let mut i = 0;
@@ -274,11 +280,24 @@ fn parse_inspect(args: &[String]) -> Result<Command, String> {
             "--cwd" => root = PathBuf::from(req_val(args, &mut i, "--cwd", "inspect")?),
             "--json" => output = CliOutput::Json,
             "--diff" => {
-                let base = PathBuf::from(req_val(args, &mut i, "--diff <base> <head>", "inspect")?);
-                let head = PathBuf::from(req_val(args, &mut i, "--diff <base> <head>", "inspect")?);
-                diff = Some((base, head));
+                let Some(base_str) = args.get(i + 1).filter(|s| !s.starts_with('-')) else {
+                    return Err("Option `--diff` requires two receipt paths: `--diff <base-receipt.json> <head-receipt.json>`. Run `deslop inspect --help` for examples.".to_string());
+                };
+                let Some(head_str) = args.get(i + 2).filter(|s| !s.starts_with('-')) else {
+                    return Err("Option `--diff` requires two receipt paths: `--diff <base-receipt.json> <head-receipt.json>`. Run `deslop inspect --help` for examples.".to_string());
+                };
+                i += 2;
+                diff = Some((PathBuf::from(base_str), PathBuf::from(head_str)));
             }
-            arg if !arg.starts_with('-') => receipt = PathBuf::from(arg),
+            arg if !arg.starts_with('-') && !receipt_set => {
+                receipt = PathBuf::from(arg);
+                receipt_set = true;
+            }
+            arg if !arg.starts_with('-') => {
+                return Err(format!(
+                    "Unexpected positional argument '{arg}'. To compare two receipts, pass `--diff <base-receipt.json> <head-receipt.json>`. Run `deslop inspect --help`."
+                ));
+            }
             bad => return Err(unknown_flag("inspect", bad)),
         }
         i += 1;
@@ -309,6 +328,11 @@ fn parse_waive(args: &[String]) -> Result<Command, String> {
             }
             "--json" => output = CliOutput::Json,
             arg if !arg.starts_with('-') && rule.is_none() => rule = Some(arg.to_string()),
+            arg if !arg.starts_with('-') => {
+                return Err(format!(
+                    "Unexpected positional argument '{arg}' (rule ID was already set). Run `deslop waive --help` to see usage."
+                ));
+            }
             bad => return Err(unknown_flag("waive", bad)),
         }
         i += 1;
@@ -379,7 +403,10 @@ fn parse_ai(args: &[String]) -> Result<Command, String> {
             let mut i = 0;
             while i < rest.len() {
                 match rest[i].as_str() {
-                    "--out" => out = PathBuf::from(req_val(rest, &mut i, "--out", "ai")?),
+                    "--out" | "--cwd" => {
+                        let flag = rest[i].as_str();
+                        out = PathBuf::from(req_val(rest, &mut i, flag, "ai")?);
+                    }
                     "--check" => mode = SyncMode::Check,
                     "--json" => output = CliOutput::Json,
                     bad => return Err(unknown_flag("ai", bad)),

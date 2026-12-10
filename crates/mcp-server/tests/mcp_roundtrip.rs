@@ -102,5 +102,62 @@ fn mcp_initialize_tools_list_check_review_and_unknown_method() {
         handle_jsonrpc_line(r#"{"jsonrpc":"2.0","id":5,"method":"bogus/method"}"#, helps).unwrap();
     assert!(unknown_raw.contains("-32601"));
 
+    let bad_lang = handle_jsonrpc_line(
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{{"name":"deslop_check","arguments":{{"cwd":"{}","lang":"python"}}}}}}"#,
+            dir.display()
+        ),
+        helps,
+    )
+    .unwrap();
+    let bad_lang_val = parse_json(&bad_lang).unwrap();
+    let bad_lang_res = bad_lang_val
+        .as_object()
+        .unwrap()
+        .get("result")
+        .and_then(Value::as_object)
+        .unwrap();
+    assert!(matches!(
+        bad_lang_res.get("isError"),
+        Some(Value::Bool(true))
+    ));
+
+    let half_diff = handle_jsonrpc_line(
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{{"name":"deslop_inspect","arguments":{{"cwd":"{}","base":"a.json"}}}}}}"#,
+            dir.display()
+        ),
+        helps,
+    )
+    .unwrap();
+    let half_diff_val = parse_json(&half_diff).unwrap();
+    let half_diff_res = half_diff_val
+        .as_object()
+        .unwrap()
+        .get("result")
+        .and_then(Value::as_object)
+        .unwrap();
+    assert!(matches!(
+        half_diff_res.get("isError"),
+        Some(Value::Bool(true))
+    ));
+    assert!(half_diff.contains("Both `base` and `head`"));
+
+    fs::write(
+        dir.join("Cargo.lock"),
+        "version = 3\n\n[[package]]\nname = \"native-tls\"\nversion = \"0.2.12\"\n",
+    )
+    .unwrap();
+    let deps_raw = handle_jsonrpc_line(
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{{"name":"deslop_deps","arguments":{{"cwd":"{}"}}}}}}"#,
+            dir.display()
+        ),
+        helps,
+    )
+    .unwrap();
+    assert!(deps_raw.contains("native_tls_crates"));
+    assert!(deps_raw.contains("native-tls"));
+
     let _ = fs::remove_dir_all(&dir);
 }

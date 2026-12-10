@@ -25,9 +25,10 @@ Run these steps in order when onboarding or verifying a repository:
    ```
    Fix every reported `What` / `Why` / `Fix` item. Only add a waiver (`deslop waive <RULE_ID> --reason "<concrete invariant >= 12 chars>"`) when an exception is genuinely unavoidable.
 
-4. **Run the full build gate and emit an honest receipt**:
+4. **Run the full build gate and verify an honest receipt**:
    ```bash
    deslop gate --phase post-build --strict --receipt .deslop/receipt.json
+   # Re-read a previously saved receipt later:
    deslop inspect .deslop/receipt.json
    ```
    Verify `Receipt Verdict` reads `CLEAN (UNTAINTED ...)`.

@@ -310,7 +310,9 @@ fn handle_inspect(
     let receipt = match receipt_from_json(&raw) {
         Ok(r) => r,
         Err(e) => {
-            write_err(&format!("Malformed receipt: {e}\n"));
+            write_err(&format!(
+                "Malformed receipt: {e} Generate a valid receipt with `deslop gate --receipt <path>`.\n"
+            ));
             return 1;
         }
     };
@@ -326,9 +328,17 @@ fn read_receipt(
     path: &Path,
     label: &str,
 ) -> Result<core_contract::types::VerificationReceipt, String> {
-    let raw = fs::read_to_string(path)
-        .map_err(|e| format!("Could not read {label} '{}': {e}.\n", path.display()))?;
-    receipt_from_json(&raw).map_err(|e| format!("Invalid {label}: {e}\n"))
+    let raw = fs::read_to_string(path).map_err(|e| {
+        format!(
+            "Could not read {label} '{}': {e}. Generate a valid receipt with `deslop gate --receipt <path>`.\n",
+            path.display()
+        )
+    })?;
+    receipt_from_json(&raw).map_err(|e| {
+        format!(
+            "Invalid {label}: {e} Generate a valid receipt with `deslop gate --receipt <path>`.\n"
+        )
+    })
 }
 
 fn handle_waive(
@@ -389,12 +399,23 @@ fn handle_deps(root: &Path, output: CliOutput) -> i32 {
                         Value::Array(vers.into_iter().map(Value::Str).collect()),
                     );
                 }
+                let tls: Vec<Value> = rep
+                    .native_tls_crates
+                    .into_iter()
+                    .map(|(name, version)| {
+                        let mut m = BTreeMap::new();
+                        m.insert("name".to_string(), Value::Str(name));
+                        m.insert("version".to_string(), Value::Str(version));
+                        Value::Object(m)
+                    })
+                    .collect();
                 let mut obj = BTreeMap::new();
                 obj.insert(
                     "total_packages".to_string(),
                     int_from_usize(rep.total_packages),
                 );
                 obj.insert("duplicate_crates".to_string(), Value::Object(dups));
+                obj.insert("native_tls_crates".to_string(), Value::Array(tls));
                 write_out(&to_json_string(&Value::Object(obj), JsonStyle::Pretty));
             } else {
                 write_out(&format!(
@@ -409,7 +430,9 @@ fn handle_deps(root: &Path, output: CliOutput) -> i32 {
                     }
                 }
                 for (name, ver) in &rep.native_tls_crates {
-                    write_out(&format!("  [TLS] {name} {ver} (C dependency)\n"));
+                    write_out(&format!(
+                        "  [TLS] {name} {ver} (native C TLS/OpenSSL dependency)\n"
+                    ));
                 }
             }
             0

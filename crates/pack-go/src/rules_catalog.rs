@@ -56,7 +56,7 @@ pub const GO_RULES: &[RuleSpec] = &[
         default_severity: Severity::Error,
         summary: "Creates `StdoutPipe()` or `StderrPipe()` with `cmd.Start()` without reading the pipe or calling `Output()`.",
         why: "If the child process fills the ~64 KiB OS pipe buffer without a reader, the child blocks forever before `cmd.Wait()` can finish.",
-        fix: "Read from the returned pipe before `cmd.Wait()`, or replace `StdoutPipe()`/`Start()` with `cmd.CombinedOutput()`.",
+        fix: "Read from the returned pipe before `cmd.Wait()`, or use `cmd.Output()` (stdout) or `cmd.CombinedOutput()`.",
     },
     RuleSpec {
         id: "GO_DEFER_IN_LOOP",
@@ -81,7 +81,7 @@ pub const GO_RULES: &[RuleSpec] = &[
         lang: Lang::Go,
         layer: Layer::StaticD0,
         default_severity: Severity::Error,
-        summary: "Go package import violates `.go-arch-lint.yml` component dependency or vendor rules.",
+        summary: "Go package import violates component dependency or third-party (`vendor`) allowlist rules in `.go-arch-lint.yml`.",
         why: "Unchecked cross-layer imports erode clean boundaries and create circular or infrastructure-leaking package graphs.",
         fix: "Move shared interfaces/models into an allowed component or declare the approved dependency explicitly in `.go-arch-lint.yml`.",
     },

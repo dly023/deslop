@@ -3,9 +3,9 @@
 These principles govern every code change, architecture decision, and review in repositories managed by `deslop`.
 
 ## 1. Contract-First Single Source of Truth
-- Define shared schemas, enums, and RPC contracts once in typed code (`core-contract` or shared protocol crates).
-- Destructure wire DTOs exhaustively without wildcards (`..`) so adding a field forces compile-time updates across producers and consumers.
-- Never duplicate config defaults, endpoint lists, or stringly-typed JSON scraping across frontend and backend handlers.
+- Define shared schemas, enums, and Remote Procedure Call (RPC) contracts once in typed code (one shared contract/protocol module or crate).
+- Destructure wire Data-Transfer Objects (DTOs) exhaustively without wildcards (`..`) so adding a field forces compile-time updates across producers and consumers.
+- Never duplicate config defaults, endpoint lists, or raw string-keyed JSON scraping across frontend and backend handlers.
 
 ## 2. Minimalism and Low Process Count
 - Prefer deleting unused code, redundant wrappers, and extra knobs over adding new abstractions or background processes.
@@ -18,7 +18,7 @@ These principles govern every code change, architecture decision, and review in 
 - Every guardrail, check, and formal property must be proven **Able to fail**: demonstrate it fails loudly on a real broken variant before trusting a pass.
 
 ## 4. Fail-Closed Security and Bounded Resources
-- Database, auth, and config read errors must fail closed, never degrade into permissive defaults.
+- Database, auth, and config read errors must fail closed (reject or abort instead of falling back to permissive defaults).
 - Persist secrets and config atomically via sibling temp-file write, sync, and rename—never truncate-and-write in place.
 - Bound every subprocess pipe (`wait_with_output` or dual drains), decompressor read (`.take(limit)`), queue depth, and HTTP/subprocess timeout.
 

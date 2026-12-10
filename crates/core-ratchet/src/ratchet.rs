@@ -43,7 +43,7 @@ pub fn evaluate_ratchet(
             if !existing_files.contains(file) {
                 report.failed = true;
                 report.regressions.push(format!(
-                    "Ratchet baseline references missing file '{file}' under rule '{rule}'. Update the baseline or restore the file so dead entries cannot silently mask new files."
+                    "Debt baseline (.deslop/baseline.json) references missing file '{file}' under rule '{rule}'. Remove this stale entry from .deslop/baseline.json (or restore the file) so dead entries cannot silently mask future files."
                 ));
                 continue;
             }
@@ -62,7 +62,7 @@ pub fn evaluate_ratchet(
             } else if current == 0 && limit > 0 {
                 if degraded_or_skipped_rules.contains(rule) && limit >= SUSPECT_DROP_THRESHOLD {
                     report.warnings.push(format!(
-                        "Rule '{rule}' dropped from {limit} to 0 in '{file}' while marked skipped/degraded; blocking auto-graduation so a missing tool cannot fake cleanup."
+                        "Rule '{rule}' dropped from {limit} to 0 in '{file}' while marked skipped or degraded (missing tool). Refusing to lower the baseline to 0 until the check actually runs — install missing tools shown by `deslop doctor` and re-run without `--skip`."
                     ));
                 } else {
                     report.graduated_to_zero.push((rule.clone(), file.clone()));
@@ -129,23 +129,23 @@ pub fn tighten_baseline(
 /// Returns a plain-language message if the JSON shape is malformed.
 pub fn parse_baseline_json(raw: &str) -> Result<RatchetBaseline, String> {
     let Value::Object(mut obj) = parse_json(raw)? else {
-        return Err("Ratchet baseline must be a JSON object with a \"counts\" map.".to_string());
+        return Err("Debt baseline (.deslop/baseline.json) must be a JSON object with a \"counts\" map. Expected format: {\"schema_version\": 1, \"counts\": {\"RULE_ID\": {\"path/to/file\": 1}}}.".to_string());
     };
     let Some(Value::Object(counts_obj)) = obj.remove("counts") else {
-        return Err("Ratchet baseline is missing the \"counts\" object.".to_string());
+        return Err("Debt baseline (.deslop/baseline.json) is missing the \"counts\" object. Expected format: {\"schema_version\": 1, \"counts\": {\"RULE_ID\": {\"path/to/file\": 1}}}.".to_string());
     };
 
     let mut counts = BTreeMap::new();
     for (rule, file_val) in counts_obj {
         let Value::Object(files) = file_val else {
             return Err(format!(
-                "Ratchet entry for rule '{rule}' must map file paths to integer limits."
+                "Debt baseline entry in .deslop/baseline.json for rule '{rule}' must map file paths to integer limits. Expected format: {{\"schema_version\": 1, \"counts\": {{\"{rule}\": {{\"path/to/file\": 1}}}}}}."
             ));
         };
         let mut parsed_files = BTreeMap::new();
         for (file, limit_val) in files {
             let limit = limit_val.as_usize().ok_or_else(|| {
-                format!("Ratchet limit for '{rule}' in '{file}' must be a non-negative integer.")
+                format!("Debt baseline limit in .deslop/baseline.json for '{rule}' in '{file}' must be a non-negative integer.")
             })?;
             parsed_files.insert(file, limit);
         }

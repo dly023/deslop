@@ -105,12 +105,13 @@ pub fn parse_waivers_json(raw: &str, rel_path: &str) -> (Vec<Waiver>, Vec<Findin
     let mut waivers = Vec::new();
     let mut findings = Vec::new();
     for (idx, item) in items.iter().enumerate() {
+        let entry_no = idx + 1;
         let Some(obj) = item.as_object() else {
             findings.push(waiver_error_finding(
                 "CORE_TRIVIAL_WAIVER",
                 rel_path,
-                idx + 1,
-                format!("Waiver entry #{idx} in '{rel_path}' is not a JSON object."),
+                1,
+                format!("Waiver entry #{entry_no} (1-based) in '{rel_path}' is not a JSON object."),
                 "Each waiver must contain \"rule\", \"reason\", and \"added_at\" fields.",
             ));
             continue;
@@ -143,8 +144,10 @@ pub fn parse_waivers_json(raw: &str, rel_path: &str) -> (Vec<Waiver>, Vec<Findin
             findings.push(waiver_error_finding(
                 "CORE_TRIVIAL_WAIVER",
                 rel_path,
-                idx + 1,
-                format!("Waiver entry #{idx} in '{rel_path}' is missing a \"rule\" name."),
+                1,
+                format!(
+                    "Waiver entry #{entry_no} (1-based) in '{rel_path}' is missing a \"rule\" name."
+                ),
                 "Specify the exact rule ID being waived (for example, \"RUST_CLONE_DENSITY\").",
             ));
             continue;
@@ -153,8 +156,8 @@ pub fn parse_waivers_json(raw: &str, rel_path: &str) -> (Vec<Waiver>, Vec<Findin
             findings.push(waiver_error_finding(
                 "CORE_TRIVIAL_WAIVER",
                 rel_path,
-                idx + 1,
-                format!("Project waiver for rule '{rule}' was rejected: {why}"),
+                1,
+                format!("Waiver entry #{entry_no} (1-based) for rule '{rule}' was rejected: {why}"),
                 "Replace the placeholder text with a concrete technical justification in .deslop/waivers.json.",
             ));
             continue;
@@ -165,8 +168,8 @@ pub fn parse_waivers_json(raw: &str, rel_path: &str) -> (Vec<Waiver>, Vec<Findin
             findings.push(waiver_error_finding(
                 "CORE_INVALID_WAIVER_FILE",
                 rel_path,
-                idx + 1,
-                format!("Project waiver for rule '{rule}' has invalid expiration date '{exp}'."),
+                1,
+                format!("Waiver entry #{entry_no} (1-based) for rule '{rule}' has invalid expiration date '{exp}'."),
                 "Use strict YYYY-MM-DD format for \"expires_on\" (for example, \"2026-12-31\").",
             ));
             continue;
@@ -206,8 +209,8 @@ pub fn record_project_waiver(
     let (mut waivers, parse_errors) = load_project_waivers(root);
     if let Some(first_err) = parse_errors.first() {
         return Err(format!(
-            "Cannot update .deslop/waivers.json because it currently has an error: {}",
-            first_err.what
+            "Cannot update .deslop/waivers.json: {} Fix: {}",
+            first_err.what, first_err.fix
         ));
     }
 
@@ -276,7 +279,7 @@ pub fn apply_waivers(
                 ),
                 why: "Expired waivers hide debt past its agreed deadline instead of forcing resolution or explicit renewal.".to_string(),
                 fix: format!(
-                    "Fix the underlying '{}' issue and delete the expired entry from .deslop/waivers.json, or renew it with a concrete justification.",
+                    "Fix the underlying '{}' issue and delete the expired entry from .deslop/waivers.json, or update its `expires_on` date (YYYY-MM-DD) in .deslop/waivers.json with a concrete justification.",
                     w.rule
                 ),
                 snippet: format!("waiver rule={} expires_on={exp_date}", w.rule),
@@ -328,19 +331,20 @@ pub fn apply_waivers(
             .is_some_and(|p| !existing_files.contains(p));
         if target_missing || !matched_project_waiver[idx] {
             stale_waivers += 1;
-            let location = w
-                .file
-                .clone()
-                .unwrap_or_else(|| ".deslop/waivers.json".to_string());
             let detail = if target_missing {
                 format!(
                     "Waiver for '{}' targets missing file '{}' (file was moved or deleted).",
                     w.rule,
                     w.file.as_deref().unwrap_or("")
                 )
+            } else if let Some(ref loc) = w.file {
+                format!(
+                    "Waiver for '{}' in '{loc}' matched zero findings and is no longer needed.",
+                    w.rule
+                )
             } else {
                 format!(
-                    "Waiver for '{}' in '{location}' matched zero findings and is no longer needed.",
+                    "Repository-wide waiver for '{}' matched zero findings and is no longer needed.",
                     w.rule
                 )
             };

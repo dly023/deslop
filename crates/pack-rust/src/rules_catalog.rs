@@ -29,7 +29,7 @@ pub const RUST_RULES: &[RuleSpec] = &[
         default_severity: Severity::Error,
         summary: "`impl Drop` contains a panicking call (`.unwrap()`, `.expect()`, or `panic!`).",
         why: "Panicking inside Drop while unwinding another panic immediately aborts the entire process.",
-        fix: "Handle cleanup errors silently, log them, or expose an explicit closing method returning `Result`.",
+        fix: "Log cleanup errors, ignore non-critical ones explicitly with a comment, or expose an explicit `close() -> Result<...>` method.",
     },
     RuleSpec {
         id: "RUST_DBG_OR_TODO",
@@ -91,7 +91,7 @@ pub const RUST_RULES: &[RuleSpec] = &[
         layer: Layer::StaticD0,
         default_severity: Severity::Warning,
         summary: "Library crate calls `println!` or `eprintln!` directly inside library code.",
-        why: "Library stdout/stderr writes corrupt structured terminal UIs, MCP stdio protocols, and caller logging.",
+        why: "Library stdout/stderr writes corrupt structured terminal UIs, Model Context Protocol (MCP) standard-I/O streams, and caller logging.",
         fix: "Return structured data or errors, or emit logs through an injected callback/tracing facade.",
     },
     RuleSpec {
@@ -119,14 +119,14 @@ pub const RUST_RULES: &[RuleSpec] = &[
         default_severity: Severity::Error,
         summary: "`std::sync::Mutex` or `RwLock` used inside an `async fn` containing `.await`.",
         why: "Holding a synchronous OS lock across `.await` can deadlock the async executor thread.",
-        fix: "Drop the guard inside a tight `{ ... }` block before `.await`, switch to an RCU snapshot, or use an async-aware lock.",
+        fix: "Drop the guard inside a tight `{ ... }` block before `.await`, read an immutable snapshot (read-copy-update / `Arc::clone`), or use an async-aware lock.",
     },
     RuleSpec {
         id: "RUST_BLOCKING_IN_ASYNC",
         lang: Lang::Rust,
         layer: Layer::StaticD0,
         default_severity: Severity::Warning,
-        summary: "Synchronous blocking call (`std::thread::sleep` or `std::fs::`) found in a file with `async fn`.",
+        summary: "Synchronous blocking call (`std::thread::sleep` or `std::fs::`) inside an `async fn`.",
         why: "Blocking OS threads inside async tasks stalls unrelated concurrent tasks and triggers latency spikes.",
         fix: "Use async timer/filesystem APIs or offload blocking work via `spawn_blocking`.",
     },
@@ -153,9 +153,9 @@ pub const RUST_RULES: &[RuleSpec] = &[
         lang: Lang::Rust,
         layer: Layer::StaticD0,
         default_severity: Severity::Warning,
-        summary: "Unbounded MPSC channel created without backpressure limits.",
+        summary: "Unbounded multi-producer, single-consumer (MPSC) channel created without backpressure limits.",
         why: "Fast producers or stalled consumers grow unbounded queues until the process runs out of memory.",
-        fix: "Use a bounded channel with an explicit capacity matching your backpressure budget.",
+        fix: "Use a bounded channel (`std::sync::mpsc::sync_channel(cap)` or `tokio::sync::mpsc::channel(cap)`) matching your backpressure budget.",
     },
     RuleSpec {
         id: "RUST_UNREAD_PIPED_STDIO",
@@ -172,7 +172,7 @@ pub const RUST_RULES: &[RuleSpec] = &[
         layer: Layer::StaticD0,
         default_severity: Severity::Error,
         summary: "`DeflateDecoder::new(...).read_to_end(...)` reads compressed data without a `.take(limit)` cap.",
-        why: "A tiny crafted compressed payload (ZIP bomb) expands to gigabytes and crashes the process via OOM.",
+        why: "A tiny crafted compressed payload (ZIP bomb) expands to gigabytes and crashes the process by exhausting memory (OOM).",
         fix: "Wrap the decoder in `.take(MAX_BYTES)` before calling `read_to_end` or `read_to_string`.",
     },
     RuleSpec {
@@ -181,7 +181,7 @@ pub const RUST_RULES: &[RuleSpec] = &[
         layer: Layer::StaticD0,
         default_severity: Severity::Error,
         summary: "SQLite write transaction uses default `DEFERRED` mode instead of `IMMEDIATE`.",
-        why: "Under SQLite WAL contention, upgrading a DEFERRED read lock to write fails immediately with SQLITE_BUSY and ignores `busy_timeout`.",
+        why: "Under SQLite write-ahead logging (WAL) contention, upgrading a DEFERRED read lock to write fails immediately with SQLITE_BUSY and ignores `busy_timeout`.",
         fix: "Start write transactions with `BEGIN IMMEDIATE` (for example `conn.transaction_with_behavior(TransactionBehavior::Immediate)`).",
     },
     RuleSpec {
@@ -191,7 +191,7 @@ pub const RUST_RULES: &[RuleSpec] = &[
         default_severity: Severity::Warning,
         summary: "`Regex::new(...)` compiles a regular expression outside `OnceLock`/`LazyLock`.",
         why: "Recompiling regexes inside loops or functions wastes CPU on every invocation.",
-        fix: "Cache compiled regexes once using `static RE: OnceLock<Regex>` or avoid regex altogether for simple prefix/substring checks.",
+        fix: "Cache compiled regexes once using `static RE: OnceLock<Regex>` or `LazyLock<Regex>`, or use plain prefix/substring checks.",
     },
     RuleSpec {
         id: "RUST_WILDCARD_REEXPORT",
@@ -236,7 +236,7 @@ pub const RUST_RULES: &[RuleSpec] = &[
         default_severity: Severity::Warning,
         summary: "`Cargo.toml` specifies a wildcard `\"*\"` dependency version.",
         why: "Wildcard crate versions break crates.io publishing and accept arbitrary breaking major releases.",
-        fix: "Specify an explicit semver requirement such as `\"1.0\"`.",
+        fix: "Specify an explicit Semantic Versioning (semver) requirement such as `\"1.0\"`.",
     },
     RuleSpec {
         id: "RUST_TOKIO_FULL_IN_LIB",
@@ -254,7 +254,7 @@ pub const RUST_RULES: &[RuleSpec] = &[
         default_severity: Severity::Warning,
         summary: "`Cargo.toml` depends on `openssl` or `openssl-sys`.",
         why: "System OpenSSL bindings complicate cross-compilation across macOS, Linux headless hosts, and Windows.",
-        fix: "Prefer pure-Rust TLS (`rustls`) or std-only tooling when no external TLS C ABI is required.",
+        fix: "Prefer pure-Rust TLS (`rustls`) or std-only tooling when no C OpenSSL binary interface (ABI) is required.",
     },
     RuleSpec {
         id: "RUST_OVERFLOW_CHECKS_DISABLED",
