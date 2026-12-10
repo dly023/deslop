@@ -4,11 +4,10 @@ mod prompts;
 mod schemas;
 pub mod tools;
 
-use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 
-use core_contract::json::{JsonStyle, Value, parse_json, to_json_string};
 use core_runner::pack::LanguagePack;
+use serde_json::{Map, Value, json};
 
 use crate::prompts::{prompts_get, prompts_list};
 use crate::schemas::tool_definitions;
@@ -155,7 +154,7 @@ pub fn handle_jsonrpc_line(
     packs: &[&dyn LanguagePack],
     cli_helps: &[(&str, &str)],
 ) -> Option<String> {
-    let parsed = match parse_json(line) {
+    let parsed: Value = match serde_json::from_str(line) {
         Ok(v) => v,
         Err(err) => {
             return Some(error_response(
@@ -198,7 +197,7 @@ pub fn handle_jsonrpc_line(
             };
             Some(ok_response(req_id, initialize_result(negotiated)))
         }
-        "ping" => Some(ok_response(req_id, Value::Object(BTreeMap::new()))),
+        "ping" => Some(ok_response(req_id, json!({}))),
         "tools/list" => Some(ok_response(req_id, tool_definitions())),
         "prompts/list" => Some(ok_response(req_id, prompts_list())),
         "prompts/get" => {
@@ -230,19 +229,19 @@ pub fn handle_jsonrpc_line(
                 .and_then(|p| p.get("arguments"))
                 .and_then(Value::as_object);
             let res = execute_tool(name, arguments, packs, cli_helps);
-            let mut body = BTreeMap::new();
-            let mut item = BTreeMap::new();
-            item.insert("type".to_string(), Value::Str("text".to_string()));
-            item.insert("text".to_string(), Value::Str(res.text));
+            let mut body = Map::new();
             body.insert(
                 "content".to_string(),
-                Value::Array(vec![Value::Object(item)]),
+                json!([{
+                    "type": "text",
+                    "text": res.text,
+                }]),
             );
             if let Some(structured) = res.structured {
                 body.insert("structuredContent".to_string(), structured);
             }
             if res.is_error {
-                body.insert("isError".to_string(), Value::Bool(true));
+                body.insert("isError".to_string(), json!(true));
             }
             Some(ok_response(req_id, Value::Object(body)))
         }
@@ -257,40 +256,36 @@ pub fn handle_jsonrpc_line(
 }
 
 fn initialize_result(protocol_version: &str) -> Value {
-    let mut caps = BTreeMap::new();
-    caps.insert("tools".to_string(), Value::Object(BTreeMap::new()));
-    caps.insert("prompts".to_string(), Value::Object(BTreeMap::new()));
-
-    let mut info = BTreeMap::new();
-    info.insert("name".to_string(), Value::Str("deslop".to_string()));
-    info.insert("version".to_string(), Value::Str("0.1.0".to_string()));
-
-    let mut res = BTreeMap::new();
-    res.insert(
-        "protocolVersion".to_string(),
-        Value::Str(protocol_version.to_string()),
-    );
-    res.insert("capabilities".to_string(), Value::Object(caps));
-    res.insert("serverInfo".to_string(), Value::Object(info));
-    Value::Object(res)
+    json!({
+        "protocolVersion": protocol_version,
+        "capabilities": {
+            "tools": {},
+            "prompts": {},
+        },
+        "serverInfo": {
+            "name": "deslop",
+            "version": "0.1.0",
+        },
+    })
 }
 
 fn ok_response(id: Value, result: Value) -> String {
-    let mut root = BTreeMap::new();
-    root.insert("jsonrpc".to_string(), Value::Str("2.0".to_string()));
-    root.insert("id".to_string(), id);
-    root.insert("result".to_string(), result);
-    to_json_string(&Value::Object(root), JsonStyle::Compact)
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": result,
+    })
+    .to_string()
 }
 
 fn error_response(id: Value, code: i64, message: &str) -> String {
-    let mut err = BTreeMap::new();
-    err.insert("code".to_string(), Value::Int(code));
-    err.insert("message".to_string(), Value::Str(message.to_string()));
-
-    let mut root = BTreeMap::new();
-    root.insert("jsonrpc".to_string(), Value::Str("2.0".to_string()));
-    root.insert("id".to_string(), id);
-    root.insert("error".to_string(), Value::Object(err));
-    to_json_string(&Value::Object(root), JsonStyle::Compact)
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": code,
+            "message": message,
+        },
+    })
+    .to_string()
 }

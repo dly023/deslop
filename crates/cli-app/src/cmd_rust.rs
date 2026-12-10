@@ -2,7 +2,6 @@
 
 use std::path::Path;
 
-use core_contract::json::{JsonStyle, to_json_string};
 use pack_rust::deps::analyze_cargo_lock;
 use pack_rust::timings::analyze_build_timings;
 
@@ -13,7 +12,8 @@ pub(crate) fn handle_deps(root: &Path, output: CliOutput) -> i32 {
     match analyze_cargo_lock(root) {
         Ok(rep) => {
             if output == CliOutput::Json {
-                write_out(&to_json_string(&rep.into_json_value(), JsonStyle::Pretty));
+                let val = rep.into_json_value();
+                write_out(&format!("{val:#}\n"));
             } else {
                 write_out(&rep.render_human());
             }
@@ -30,7 +30,8 @@ pub(crate) fn handle_timings(root: &Path, file: Option<&Path>, output: CliOutput
     match analyze_build_timings(root, file) {
         Ok(rep) => {
             if output == CliOutput::Json {
-                write_out(&to_json_string(&rep.into_json_value(), JsonStyle::Pretty));
+                let val = rep.into_json_value();
+                write_out(&format!("{val:#}\n"));
             } else {
                 write_out(&rep.render_human());
             }

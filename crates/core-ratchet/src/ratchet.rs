@@ -2,7 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use core_contract::json::{JsonStyle, Value, int_from_usize, parse_json, to_json_string};
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 const SUSPECT_DROP_THRESHOLD: usize = 3;
 
@@ -123,37 +124,41 @@ pub fn tighten_baseline(
     }
 }
 
+#[derive(Deserialize)]
+struct RawBaseline {
+    #[serde(default)]
+    schema_version: u32,
+    counts: Option<BTreeMap<String, BTreeMap<String, usize>>>,
+}
+
 /// Parses a `RatchetBaseline` from JSON text.
 ///
 /// # Errors
 /// Returns a plain-language message if the JSON shape is malformed.
 pub fn parse_baseline_json(raw: &str) -> Result<RatchetBaseline, String> {
-    let Value::Object(mut obj) = parse_json(raw)? else {
+    let val: Value = serde_json::from_str(raw).map_err(|err| {
+        format!(
+            "Debt baseline (.deslop/baseline.json) has invalid JSON syntax: {err}. Expected format: {{\"schema_version\": 1, \"counts\": {{\"RULE_ID\": {{\"path/to/file\": 1}}}}}}."
+        )
+    })?;
+    if !val.is_object() {
         return Err("Debt baseline (.deslop/baseline.json) must be a JSON object with a \"counts\" map. Expected format: {\"schema_version\": 1, \"counts\": {\"RULE_ID\": {\"path/to/file\": 1}}}.".to_string());
-    };
-    let Some(Value::Object(counts_obj)) = obj.remove("counts") else {
-        return Err("Debt baseline (.deslop/baseline.json) is missing the \"counts\" object. Expected format: {\"schema_version\": 1, \"counts\": {\"RULE_ID\": {\"path/to/file\": 1}}}.".to_string());
-    };
-
-    let mut counts = BTreeMap::new();
-    for (rule, file_val) in counts_obj {
-        let Value::Object(files) = file_val else {
-            return Err(format!(
-                "Debt baseline entry in .deslop/baseline.json for rule '{rule}' must map file paths to integer limits. Expected format: {{\"schema_version\": 1, \"counts\": {{\"{rule}\": {{\"path/to/file\": 1}}}}}}."
-            ));
-        };
-        let mut parsed_files = BTreeMap::new();
-        for (file, limit_val) in files {
-            let limit = limit_val.as_usize().ok_or_else(|| {
-                format!("Debt baseline limit in .deslop/baseline.json for '{rule}' in '{file}' must be a non-negative integer.")
-            })?;
-            parsed_files.insert(file, limit);
-        }
-        counts.insert(rule, parsed_files);
     }
+    let parsed: RawBaseline = serde_json::from_value(val).map_err(|err| {
+        format!(
+            "Debt baseline (.deslop/baseline.json) has invalid entries: {err}. Expected format: {{\"schema_version\": 1, \"counts\": {{\"RULE_ID\": {{\"path/to/file\": 1}}}}}}."
+        )
+    })?;
+    let counts = parsed.counts.ok_or_else(|| {
+        "Debt baseline (.deslop/baseline.json) is missing the \"counts\" object. Expected format: {\"schema_version\": 1, \"counts\": {\"RULE_ID\": {\"path/to/file\": 1}}}.".to_string()
+    })?;
 
     Ok(RatchetBaseline {
-        schema_version: 1,
+        schema_version: if parsed.schema_version == 0 {
+            1
+        } else {
+            parsed.schema_version
+        },
         counts,
     })
 }
@@ -161,18 +166,11 @@ pub fn parse_baseline_json(raw: &str) -> Result<RatchetBaseline, String> {
 /// Serializes `RatchetBaseline` to pretty deterministic JSON.
 #[must_use]
 pub fn serialize_baseline_json(baseline: &RatchetBaseline) -> String {
-    let mut rules_map = BTreeMap::new();
-    for (rule, files) in &baseline.counts {
-        let mut files_map = BTreeMap::new();
-        for (file, &limit) in files {
-            files_map.insert(file.clone(), int_from_usize(limit));
-        }
-        rules_map.insert(rule.clone(), Value::Object(files_map));
-    }
-    let mut root = BTreeMap::new();
-    root.insert("schema_version".to_string(), Value::Int(1));
-    root.insert("counts".to_string(), Value::Object(rules_map));
-    to_json_string(&Value::Object(root), JsonStyle::Pretty)
+    let root = json!({
+        "schema_version": 1,
+        "counts": baseline.counts,
+    });
+    format!("{root:#}\n")
 }
 
 #[cfg(test)]

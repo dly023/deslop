@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock};
 
 use core_contract::types::{FileScope, Lang, RepoConfig};
 use core_io::{normalize_rel_path, run_command_bounded};
+use ignore::WalkBuilder;
 
 /// Discovered source or manifest file in the workspace.
 #[derive(Debug, Clone)]
@@ -92,51 +93,70 @@ const DEFAULT_SKIP_DIRS: &[&str] = &[
     ".ohmyrust",
 ];
 
-/// Walks `root` safely (skipping symlinks, build outputs, and configured excluded directories).
+/// Walks `root` safely (skipping symlinks, `.gitignore` rules, build outputs, and configured excluded directories).
 #[must_use]
 pub fn discover_files(root: &Path, config: &RepoConfig) -> Vec<ScannedFile> {
-    let gitignore = load_simple_gitignore(root);
     let mut out = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
+    let root_owned = root.to_path_buf();
+    let exclude_dirs = config.exclude_dirs.clone();
 
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else {
+    let mut builder = WalkBuilder::new(root);
+    builder
+        .hidden(false)
+        .git_ignore(true)
+        .git_exclude(true)
+        .git_global(false)
+        .parents(false)
+        .require_git(false)
+        .follow_links(false)
+        .filter_entry(move |entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            if entry.path_is_symlink() {
+                return false;
+            }
+            let Some(name_str) = entry.file_name().to_str() else {
+                return false;
+            };
+            let is_dir = entry.file_type().is_some_and(|ft| ft.is_dir());
+            if is_dir {
+                let Some(rel) = normalize_rel_path(&root_owned, entry.path()) else {
+                    return false;
+                };
+                return !should_skip_dir(name_str, &rel, &exclude_dirs);
+            }
+            true
+        });
+
+    for result in builder.build() {
+        let Ok(entry) = result else {
             continue;
         };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(meta) = fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if meta.file_type().is_symlink() {
-                continue;
-            }
-            let Some(rel) = normalize_rel_path(root, &path) else {
-                continue;
-            };
-            let name = entry.file_name();
-            let Some(name_str) = name.to_str() else {
-                continue;
-            };
-
-            if meta.is_dir() {
-                if should_skip_dir(name_str, &rel, config, &gitignore) {
-                    continue;
-                }
-                stack.push(path);
-                continue;
-            }
-
-            if !meta.is_file() || is_ignored_rel(&rel, name_str, &gitignore) {
-                continue;
-            }
-
-            let (lang, is_manifest) = classify_file(name_str);
-            let scope = classify_scope(&rel, name_str);
-            let mut sf = new_scanned_file(rel, path, lang, scope);
-            sf.is_manifest = is_manifest;
-            out.push(sf);
+        if entry.depth() == 0 || entry.path_is_symlink() {
+            continue;
         }
+        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+            continue;
+        }
+        let path = entry.path().to_path_buf();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        let Some(rel) = normalize_rel_path(root, &path) else {
+            continue;
+        };
+        let Some(name_str) = entry.file_name().to_str() else {
+            continue;
+        };
+        let (lang, is_manifest) = classify_file(name_str);
+        let scope = classify_scope(&rel, name_str);
+        let mut sf = new_scanned_file(rel, path, lang, scope);
+        sf.is_manifest = is_manifest;
+        out.push(sf);
     }
 
     out.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
@@ -195,41 +215,13 @@ pub fn parse_porcelain_z(stdout: &str) -> BTreeSet<String> {
     set
 }
 
-fn should_skip_dir(name: &str, rel: &str, config: &RepoConfig, gitignore: &[String]) -> bool {
+fn should_skip_dir(name: &str, rel: &str, exclude_dirs: &[String]) -> bool {
     if DEFAULT_SKIP_DIRS.contains(&name) {
         return true;
     }
-    if config
-        .exclude_dirs
+    exclude_dirs
         .iter()
         .any(|ex| rel == ex || rel.starts_with(&format!("{ex}/")) || name == ex)
-    {
-        return true;
-    }
-    is_ignored_rel(rel, name, gitignore)
-}
-
-fn load_simple_gitignore(root: &Path) -> Vec<String> {
-    let path = root.join(".gitignore");
-    let Ok(raw) = fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    raw.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with('!'))
-        .map(|line| {
-            line.trim_start_matches('/')
-                .trim_end_matches('/')
-                .to_string()
-        })
-        .filter(|line| !line.contains('*') && !line.is_empty())
-        .collect()
-}
-
-fn is_ignored_rel(rel: &str, name: &str, patterns: &[String]) -> bool {
-    patterns
-        .iter()
-        .any(|pat| name == pat || rel == pat || rel.starts_with(&format!("{pat}/")))
 }
 
 fn classify_file(name: &str) -> (Lang, bool) {
@@ -363,5 +355,24 @@ mod tests {
         assert_eq!(read_file_text(&small), Some("pub fn ok() {}\n"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn walker_honors_gitignore_wildcards_and_negation() {
+        let dir = std::env::temp_dir().join(format!("deslop-walker-ignore-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join(".gitignore"), "*.gen.rs\n!keep.gen.rs\n").unwrap();
+        fs::write(dir.join("skip.gen.rs"), "pub fn skipped() {}\n").unwrap();
+        fs::write(dir.join("keep.gen.rs"), "pub fn kept() {}\n").unwrap();
+        fs::write(dir.join("src/lib.rs"), "pub fn ok() {}\n").unwrap();
+
+        let files = discover_files(&dir, &RepoConfig::default());
+        let rels: BTreeSet<&str> = files.iter().map(|f| f.rel_path.as_str()).collect();
+        let _ = fs::remove_dir_all(&dir);
+
+        assert!(!rels.contains("skip.gen.rs"), "got: {rels:?}");
+        assert!(rels.contains("keep.gen.rs"), "got: {rels:?}");
+        assert!(rels.contains("src/lib.rs"), "got: {rels:?}");
     }
 }

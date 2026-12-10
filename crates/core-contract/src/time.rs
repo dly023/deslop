@@ -31,19 +31,19 @@ pub(crate) fn unix_secs_to_ymd(secs: u64) -> String {
 /// Current UTC timestamp as ISO-8601 `YYYY-MM-DDTHH:MM:SSZ`.
 #[must_use]
 pub fn now_utc_iso8601() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    format_unix_secs_utc(secs)
+    format_unix_secs_utc(unix_secs_now())
 }
 
 /// Current UTC calendar date as `YYYY-MM-DD`.
 #[must_use]
 pub fn today_ymd() -> String {
-    let secs = SystemTime::now()
+    unix_secs_to_ymd(unix_secs_now())
+}
+
+fn unix_secs_now() -> u64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    unix_secs_to_ymd(secs)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Checks whether `expires_on` is a valid `YYYY-MM-DD` date and whether `today_ymd > expires_on`.

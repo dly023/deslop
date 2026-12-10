@@ -1,9 +1,7 @@
 //! Guided MCP prompts (`prompts/list` and `prompts/get`) backed by canonical `ai/` skills.
 
-use std::collections::BTreeMap;
-
 use ai_harness::catalog::SKILLS;
-use core_contract::json::Value;
+use serde_json::{Map, Value, json};
 
 struct PromptSpec {
     name: &'static str,
@@ -57,30 +55,18 @@ pub(crate) fn prompts_list() -> Value {
     let items: Vec<Value> = PROMPT_SPECS
         .iter()
         .map(|spec| {
-            let mut arg = BTreeMap::new();
-            arg.insert("name".to_string(), Value::Str(spec.arg_name.to_string()));
-            arg.insert(
-                "description".to_string(),
-                Value::Str(spec.arg_desc.to_string()),
-            );
-            arg.insert("required".to_string(), Value::Bool(false));
-
-            let mut m = BTreeMap::new();
-            m.insert("name".to_string(), Value::Str(spec.name.to_string()));
-            m.insert(
-                "description".to_string(),
-                Value::Str(spec.description.to_string()),
-            );
-            m.insert(
-                "arguments".to_string(),
-                Value::Array(vec![Value::Object(arg)]),
-            );
-            Value::Object(m)
+            json!({
+                "name": spec.name,
+                "description": spec.description,
+                "arguments": [{
+                    "name": spec.arg_name,
+                    "description": spec.arg_desc,
+                    "required": false,
+                }],
+            })
         })
         .collect();
-    let mut root = BTreeMap::new();
-    root.insert("prompts".to_string(), Value::Array(items));
-    Value::Object(root)
+    json!({ "prompts": items })
 }
 
 /// Resolves an MCP `prompts/get` request by prompt name.
@@ -89,7 +75,7 @@ pub(crate) fn prompts_list() -> Value {
 /// Returns `(jsonrpc_code, message)` when `name` is missing or unknown.
 pub(crate) fn prompts_get(
     name: &str,
-    arguments: Option<&BTreeMap<String, Value>>,
+    arguments: Option<&Map<String, Value>>,
 ) -> Result<Value, (i64, String)> {
     if name.trim().is_empty() {
         return Err((
@@ -122,22 +108,14 @@ pub(crate) fn prompts_get(
         None => skill_md.to_string(),
     };
 
-    let mut content = BTreeMap::new();
-    content.insert("type".to_string(), Value::Str("text".to_string()));
-    content.insert("text".to_string(), Value::Str(text));
-
-    let mut msg = BTreeMap::new();
-    msg.insert("role".to_string(), Value::Str("user".to_string()));
-    msg.insert("content".to_string(), Value::Object(content));
-
-    let mut root = BTreeMap::new();
-    root.insert(
-        "description".to_string(),
-        Value::Str(spec.description.to_string()),
-    );
-    root.insert(
-        "messages".to_string(),
-        Value::Array(vec![Value::Object(msg)]),
-    );
-    Ok(Value::Object(root))
+    Ok(json!({
+        "description": spec.description,
+        "messages": [{
+            "role": "user",
+            "content": {
+                "type": "text",
+                "text": text,
+            },
+        }],
+    }))
 }

@@ -43,7 +43,7 @@ Dependencies may only flow strictly downward across layers, never sideways betwe
 
 ## 4. Dependency Policy & Lower-Triangular DSM (`crate_order`)
 
-- **Dependencies by Evidence**: External crates are welcomed when they deliver measurable speed or parsing correctness (e.g., standard parsers, gitignore-compliant walking, work-stealing parallelism, process timeouts), pass `cargo-deny` permissive-license & advisory checks, and sit at the lowest layer that actually needs them. Heavy parsers stay in leaf `pack-*` crates and never bloat `core-contract`. Workspace source keeps `unsafe_code = "forbid"`.
+- **Dependencies by Evidence**: External crates (`serde`, `serde_json`, `toml`, `ignore`, `rayon`, `wait-timeout`) replace brittle hand-rolled parsers/walkers/polling where they deliver measurable speed or spec correctness, pass `cargo-deny` permissive-license & advisory checks, and sit at the lowest layer that actually needs them. Heavy parsers stay in leaf `pack-*` crates and never bloat `core-contract`; `scan_manifest.rs` intentionally remains lexical so D0 findings preserve exact TOML line numbers. Workspace source keeps `unsafe_code = "forbid"`.
 - **Lower-Triangular DSM & `crate_order`**: Every crate in `deslop.toml`'s `crate_order` must depend strictly on earlier crates so the 13×13 Dependency Structure Matrix has zero upper-triangular entries (verified via `deslop dsm` and enforced in `D0` by `CORE_BOUNDARY_DAG`).
 
 ## 5. Two Foundational Invariants

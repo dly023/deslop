@@ -326,7 +326,7 @@ pub fn run_gate(
 
     if let Some(ref rel_or_abs) = opts.receipt_path {
         let target = root.join(rel_or_abs);
-        let json = receipt_to_json(&receipt);
+        let json = receipt_to_json(&receipt)?;
         atomic_write(&target, json.as_bytes()).map_err(|err| {
             format!(
                 "Verification finished, but writing receipt to '{}' failed: {err}.",

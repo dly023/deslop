@@ -1,14 +1,28 @@
 //! Waiver file loading, schema validation, and JSON serialization helpers.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use core_contract::json::{JsonStyle, Value, parse_json, to_json_string};
 use core_contract::time::{ExpiryCheck, check_expiry};
 use core_contract::types::{Finding, Lang, Layer, Severity, Waiver};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
 
 use crate::reason::validate_reason;
+
+#[derive(Deserialize)]
+struct RawWaiver {
+    #[serde(default)]
+    rule: String,
+    #[serde(default)]
+    reason: String,
+    #[serde(default)]
+    added_at: String,
+    #[serde(default)]
+    file: Option<String>,
+    #[serde(default)]
+    expires_on: Option<String>,
+}
 
 /// Loads `.deslop/waivers.json` (if present) and validates every entry without hiding malformed data.
 #[must_use]
@@ -39,7 +53,7 @@ pub fn load_project_waivers(root: &Path) -> (Vec<Waiver>, Vec<Finding>) {
 /// Parses waivers JSON content, returning valid `Waiver` records and findings for any broken entries.
 #[must_use]
 pub fn parse_waivers_json(raw: &str, rel_path: &str) -> (Vec<Waiver>, Vec<Finding>) {
-    let parsed = match parse_json(raw) {
+    let parsed: Value = match serde_json::from_str(raw) {
         Ok(v) => v,
         Err(err) => {
             return (
@@ -77,7 +91,7 @@ pub fn parse_waivers_json(raw: &str, rel_path: &str) -> (Vec<Waiver>, Vec<Findin
     let mut findings = Vec::new();
     for (idx, item) in items.iter().enumerate() {
         let entry_no = idx + 1;
-        let Some(obj) = item.as_object() else {
+        if !item.is_object() {
             findings.push(waiver_error_finding(
                 "CORE_TRIVIAL_WAIVER",
                 rel_path,
@@ -86,27 +100,30 @@ pub fn parse_waivers_json(raw: &str, rel_path: &str) -> (Vec<Waiver>, Vec<Findin
                 "Each waiver must contain \"rule\", \"reason\", and \"added_at\" fields.",
             ));
             continue;
+        }
+        let Ok(raw_entry) = serde_json::from_value::<RawWaiver>(item.clone()) else {
+            findings.push(waiver_error_finding(
+                "CORE_TRIVIAL_WAIVER",
+                rel_path,
+                1,
+                format!("Waiver entry #{entry_no} (1-based) in '{rel_path}' has non-string fields."),
+                "Each waiver field (`rule`, `reason`, `added_at`, `file`, `expires_on`) must be a string.",
+            ));
+            continue;
         };
-        let rule = obj.get("rule").and_then(Value::as_str).unwrap_or("").trim();
-        let reason = obj
-            .get("reason")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
-        let added_at = obj
-            .get("added_at")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
-        let file = obj
-            .get("file")
-            .and_then(Value::as_str)
+
+        let rule = raw_entry.rule.trim();
+        let reason = raw_entry.reason.trim();
+        let added_at = raw_entry.added_at.trim();
+        let file = raw_entry
+            .file
+            .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(ToString::to_string);
-        let expires_on = obj
-            .get("expires_on")
-            .and_then(Value::as_str)
+        let expires_on = raw_entry
+            .expires_on
+            .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(ToString::to_string);
@@ -160,26 +177,26 @@ pub fn parse_waivers_json(raw: &str, rel_path: &str) -> (Vec<Waiver>, Vec<Findin
 /// Converts a single `Waiver` entry into a typed JSON object.
 #[must_use]
 pub fn waiver_to_json_value(w: &Waiver) -> Value {
-    let mut obj = BTreeMap::new();
-    obj.insert("rule".to_string(), Value::Str(w.rule.to_string()));
-    obj.insert("reason".to_string(), Value::Str(w.reason.to_string()));
+    let mut obj = Map::new();
+    obj.insert("rule".to_string(), json!(w.rule));
+    obj.insert("reason".to_string(), json!(w.reason));
     if let Some(ref f) = w.file {
-        obj.insert("file".to_string(), Value::Str(f.to_string()));
+        obj.insert("file".to_string(), json!(f));
     }
-    obj.insert("added_at".to_string(), Value::Str(w.added_at.to_string()));
+    obj.insert("added_at".to_string(), json!(w.added_at));
     if let Some(ref exp) = w.expires_on {
-        obj.insert("expires_on".to_string(), Value::Str(exp.to_string()));
+        obj.insert("expires_on".to_string(), json!(exp));
     }
     Value::Object(obj)
 }
 
 pub(crate) fn serialize_waivers(waivers: &[Waiver]) -> String {
     let arr: Vec<Value> = waivers.iter().map(waiver_to_json_value).collect();
-
-    let mut root = BTreeMap::new();
-    root.insert("schema_version".to_string(), Value::Int(1));
-    root.insert("waivers".to_string(), Value::Array(arr));
-    to_json_string(&Value::Object(root), JsonStyle::Pretty)
+    let root = json!({
+        "schema_version": 1,
+        "waivers": arr,
+    });
+    format!("{root:#}\n")
 }
 
 fn waiver_error_finding(

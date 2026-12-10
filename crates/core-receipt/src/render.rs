@@ -1,12 +1,10 @@
 //! Self-explanatory renderers for audit findings, gate summaries, and verification receipts.
 
-use std::collections::BTreeMap;
-
-use core_contract::json::{JsonStyle, Value, int_from_usize, to_json_string};
 use core_contract::types::{
     AuditSummary, Finding, OutputFormat, Severity, Status, StepResult, VerificationReceipt,
 };
 use core_io::sanitize_terminal_text;
+use serde_json::{Value, json};
 
 use crate::diff::ReceiptDiff;
 
@@ -54,15 +52,7 @@ pub fn render_gate_human(steps: &[StepResult], receipt: &VerificationReceipt) ->
 #[must_use]
 pub fn render_receipt_human(receipt: &VerificationReceipt) -> String {
     let mut out = String::new();
-    let trust_badge = if receipt.status == Status::Fail && receipt.tainted {
-        "FAILED (and TAINTED — see reasons below)"
-    } else if receipt.status == Status::Fail {
-        "FAILED"
-    } else if receipt.tainted {
-        "TAINTED (incomplete verification, uncommitted edits, or manual safety assumptions — see reasons below)"
-    } else {
-        "CLEAN (UNTAINTED — all checks ran on committed code with zero waivers)"
-    };
+    let trust_badge = receipt_trust_badge(receipt);
     out.push_str(&format!("Receipt Verdict: {trust_badge}\n"));
     out.push_str(&format!("  Generated At : {}\n", receipt.generated_at));
     out.push_str(&format!(
@@ -169,52 +159,46 @@ fn render_check_json(findings: &[Finding], summary: &AuditSummary) -> String {
     let finding_vals: Vec<Value> = findings
         .iter()
         .map(|f| {
-            let mut obj = BTreeMap::new();
-            obj.insert("rule_id".to_string(), Value::Str(f.rule_id.clone()));
-            obj.insert("lang".to_string(), Value::Str(f.lang.as_str().to_string()));
-            obj.insert(
-                "layer".to_string(),
-                Value::Str(f.layer.as_str().to_string()),
-            );
-            obj.insert(
-                "severity".to_string(),
-                Value::Str(f.severity.as_str().to_string()),
-            );
-            obj.insert("file".to_string(), Value::Str(f.file.clone()));
-            obj.insert("line".to_string(), int_from_usize(f.line));
-            obj.insert("what".to_string(), Value::Str(f.what.clone()));
-            obj.insert("why".to_string(), Value::Str(f.why.clone()));
-            obj.insert("fix".to_string(), Value::Str(f.fix.clone()));
-            obj.insert("snippet".to_string(), Value::Str(f.snippet.clone()));
-            Value::Object(obj)
+            json!({
+                "rule_id": f.rule_id,
+                "lang": f.lang.as_str(),
+                "layer": f.layer.as_str(),
+                "severity": f.severity.as_str(),
+                "file": f.file,
+                "line": f.line,
+                "what": f.what,
+                "why": f.why,
+                "fix": f.fix,
+                "snippet": f.snippet,
+            })
         })
         .collect();
 
-    let mut sum_obj = BTreeMap::new();
-    sum_obj.insert(
-        "files_scanned".to_string(),
-        int_from_usize(summary.files_scanned),
-    );
-    sum_obj.insert("errors".to_string(), int_from_usize(summary.errors));
-    sum_obj.insert("warnings".to_string(), int_from_usize(summary.warnings));
-    sum_obj.insert(
-        "waived_count".to_string(),
-        int_from_usize(summary.waived_count),
-    );
-    sum_obj.insert(
-        "stale_waivers".to_string(),
-        int_from_usize(summary.stale_waivers),
-    );
-    sum_obj.insert("score".to_string(), Value::Int(i64::from(summary.score)));
-    sum_obj.insert(
-        "duration_ms".to_string(),
-        Value::Int(i64::try_from(summary.duration_ms).unwrap_or(i64::MAX)),
-    );
+    let root = json!({
+        "summary": {
+            "files_scanned": summary.files_scanned,
+            "errors": summary.errors,
+            "warnings": summary.warnings,
+            "waived_count": summary.waived_count,
+            "stale_waivers": summary.stale_waivers,
+            "score": summary.score,
+            "duration_ms": summary.duration_ms,
+        },
+        "findings": finding_vals,
+    });
+    format!("{root:#}\n")
+}
 
-    let mut root = BTreeMap::new();
-    root.insert("summary".to_string(), Value::Object(sum_obj));
-    root.insert("findings".to_string(), Value::Array(finding_vals));
-    to_json_string(&Value::Object(root), JsonStyle::Pretty)
+fn receipt_trust_badge(receipt: &VerificationReceipt) -> &'static str {
+    if receipt.status == Status::Fail && receipt.tainted {
+        "FAILED (and TAINTED — see reasons below)"
+    } else if receipt.status == Status::Fail {
+        "FAILED"
+    } else if receipt.tainted {
+        "TAINTED (incomplete verification, uncommitted edits, or manual safety assumptions — see reasons below)"
+    } else {
+        "CLEAN (UNTAINTED — all checks ran on committed code with zero waivers)"
+    }
 }
 
 fn render_check_github(findings: &[Finding]) -> String {

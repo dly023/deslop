@@ -6,6 +6,7 @@ use std::path::Path;
 use core_contract::types::{FileScope, Finding, Lang, Layer, RepoConfig, RuleSpec, Severity};
 use core_ratchet::reason::validate_reason;
 use core_ratchet::waiver::InlineWaiver;
+use rayon::prelude::*;
 
 use crate::dag::check_workspace_dag;
 use crate::walker::{ScannedFile, read_file_text};
@@ -123,41 +124,26 @@ const CRYPTIC_MESSAGES: &[&str] = &[
 #[must_use]
 pub fn scan_core(root: &Path, files: &[ScannedFile], config: &RepoConfig) -> CoreScanOutput {
     let disabled: BTreeSet<&str> = config.disabled_rules.iter().map(String::as_str).collect();
-    let mut out = CoreScanOutput::default();
-
-    for file in files {
-        let Some(content) = read_file_text(file) else {
-            continue;
-        };
-        let lines: Vec<&str> = content.lines().collect();
-
-        if !disabled.contains("CORE_LARGE_FILE")
-            && file.scope == FileScope::Production
-            && !file.is_manifest
-            && file.lang != Lang::Agnostic
-            && lines.len() > config.max_prod_file_lines
-        {
-            out.findings.push(Finding {
-                rule_id: "CORE_LARGE_FILE".to_string(),
-                lang: file.lang,
-                layer: Layer::StaticD0,
-                severity: Severity::Warning,
-                file: file.rel_path.clone(),
-                line: 1,
-                what: format!(
-                    "File '{}' has {} lines, exceeding the {} line limit.",
-                    file.rel_path,
-                    lines.len(),
-                    config.max_prod_file_lines
-                ),
-                why: "Oversized files mix unrelated logic and slow both human comprehension and agent edits.".to_string(),
-                fix: "Extract cohesive submodules so each file focuses on one clear responsibility.".to_string(),
-                snippet: format!("total lines: {}", lines.len()),
-            });
+    let mut out = if files.len() >= 8 {
+        let per_file: Vec<CoreScanOutput> = files
+            .par_iter()
+            .map(|file| scan_single_core_file(file, &disabled, config))
+            .collect();
+        let mut merged = CoreScanOutput::default();
+        for mut item in per_file {
+            merged.findings.append(&mut item.findings);
+            merged.inline_waivers.append(&mut item.inline_waivers);
         }
-
-        scan_file_lines(file, &lines, &disabled, &mut out);
-    }
+        merged
+    } else {
+        let mut merged = CoreScanOutput::default();
+        for file in files {
+            let mut item = scan_single_core_file(file, &disabled, config);
+            merged.findings.append(&mut item.findings);
+            merged.inline_waivers.append(&mut item.inline_waivers);
+        }
+        merged
+    };
 
     if !disabled.contains("CORE_BOUNDARY_DAG") {
         out.findings.extend(check_workspace_dag(
@@ -167,6 +153,46 @@ pub fn scan_core(root: &Path, files: &[ScannedFile], config: &RepoConfig) -> Cor
         ));
     }
 
+    out
+}
+
+fn scan_single_core_file(
+    file: &ScannedFile,
+    disabled: &BTreeSet<&str>,
+    config: &RepoConfig,
+) -> CoreScanOutput {
+    let mut out = CoreScanOutput::default();
+    let Some(content) = read_file_text(file) else {
+        return out;
+    };
+    let lines: Vec<&str> = content.lines().collect();
+
+    if !disabled.contains("CORE_LARGE_FILE")
+        && file.scope == FileScope::Production
+        && !file.is_manifest
+        && file.lang != Lang::Agnostic
+        && lines.len() > config.max_prod_file_lines
+    {
+        out.findings.push(Finding {
+            rule_id: "CORE_LARGE_FILE".to_string(),
+            lang: file.lang,
+            layer: Layer::StaticD0,
+            severity: Severity::Warning,
+            file: file.rel_path.clone(),
+            line: 1,
+            what: format!(
+                "File '{}' has {} lines, exceeding the {} line limit.",
+                file.rel_path,
+                lines.len(),
+                config.max_prod_file_lines
+            ),
+            why: "Oversized files mix unrelated logic and slow both human comprehension and agent edits.".to_string(),
+            fix: "Extract cohesive submodules so each file focuses on one clear responsibility.".to_string(),
+            snippet: format!("total lines: {}", lines.len()),
+        });
+    }
+
+    scan_file_lines(file, &lines, disabled, &mut out);
     out
 }
 

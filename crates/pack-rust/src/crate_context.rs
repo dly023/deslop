@@ -4,8 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use core_contract::json::{Value, int_from_usize};
 use core_io::atomic_write;
+use core_scanner::dsm::workspace_member_dirs;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
 
 pub use crate::crate_guides::EcosystemGuide;
 use crate::crate_guides::match_ecosystem_guides;
@@ -45,33 +47,23 @@ impl CrateContextReport {
     /// Serializes this crate-context report into a typed JSON object.
     #[must_use]
     pub fn to_json_value(&self, written_path: Option<&Path>) -> Value {
-        let mut m = BTreeMap::new();
+        let mut m = Map::new();
         if let Some(ref ed) = self.edition {
-            m.insert("edition".to_string(), Value::Str(ed.clone()));
+            m.insert("edition".to_string(), json!(ed));
         }
         if let Some(ref msrv) = self.rust_version {
-            m.insert("rust_version".to_string(), Value::Str(msrv.clone()));
+            m.insert("rust_version".to_string(), json!(msrv));
         }
         m.insert(
             "direct_dep_count".to_string(),
-            int_from_usize(self.direct_deps.len()),
+            json!(self.direct_deps.len()),
         );
-        m.insert(
-            "matched_families".to_string(),
-            Value::Array(
-                self.matched_guides
-                    .iter()
-                    .map(|g| Value::Str(g.family.to_string()))
-                    .collect(),
-            ),
-        );
+        let families: Vec<&str> = self.matched_guides.iter().map(|g| g.family).collect();
+        m.insert("matched_families".to_string(), json!(families));
         if let Some(p) = written_path {
-            m.insert(
-                "written_path".to_string(),
-                Value::Str(p.display().to_string()),
-            );
+            m.insert("written_path".to_string(), json!(p.display().to_string()));
         }
-        m.insert("markdown".to_string(), Value::Str(self.markdown.clone()));
+        m.insert("markdown".to_string(), json!(self.markdown));
         Value::Object(m)
     }
 }
@@ -210,128 +202,128 @@ struct ParsedManifest {
 
 fn discover_manifests(root: &Path, root_manifest: &Path) -> Vec<PathBuf> {
     let mut out = vec![root_manifest.to_path_buf()];
-    let crates_dir = root.join("crates");
-    if let Ok(entries) = fs::read_dir(&crates_dir) {
-        let mut subdirs: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path().join("Cargo.toml"))
-            .filter(|p| p.is_file())
-            .collect();
-        subdirs.sort();
-        out.extend(subdirs);
+    for dir in workspace_member_dirs(root) {
+        let m = dir.join("Cargo.toml");
+        if m != root_manifest && m.is_file() {
+            out.push(m);
+        }
     }
     out
 }
 
+#[derive(Deserialize)]
+struct ManifestSummaryDoc {
+    package: Option<ManifestPkgDoc>,
+    workspace: Option<ManifestWsDoc>,
+    lib: Option<toml::Value>,
+    #[serde(default)]
+    bin: Vec<toml::Value>,
+    features: Option<BTreeMap<String, toml::Value>>,
+    dependencies: Option<BTreeMap<String, toml::Value>>,
+    #[serde(rename = "dev-dependencies")]
+    dev_dependencies: Option<BTreeMap<String, toml::Value>>,
+    #[serde(rename = "build-dependencies")]
+    build_dependencies: Option<BTreeMap<String, toml::Value>>,
+}
+
+#[derive(Deserialize)]
+struct ManifestPkgDoc {
+    name: Option<String>,
+    edition: Option<toml::Value>,
+    #[serde(rename = "rust-version")]
+    rust_version: Option<toml::Value>,
+}
+
+#[derive(Deserialize)]
+struct ManifestWsDoc {
+    package: Option<ManifestPkgDoc>,
+    dependencies: Option<BTreeMap<String, toml::Value>>,
+}
+
+#[derive(Deserialize)]
+struct LockSummaryDoc {
+    #[serde(default)]
+    package: Vec<LockPkgItem>,
+}
+
+#[derive(Deserialize)]
+struct LockPkgItem {
+    name: String,
+    version: String,
+}
+
 fn parse_manifest_summary(raw: &str) -> ParsedManifest {
-    let mut section = String::new();
-    let mut edition = None;
-    let mut rust_version = None;
-    let mut package_name = None;
-    let mut has_lib_section = false;
-    let mut has_bin_section = false;
-    let mut features = Vec::new();
-    let mut deps = Vec::new();
-
-    for raw_line in raw.lines() {
-        let clean = raw_line.split('#').next().unwrap_or("").trim();
-        if clean.is_empty() {
-            continue;
-        }
-        if clean.starts_with('[') && clean.ends_with(']') {
-            section = clean
-                .trim_start_matches('[')
-                .trim_end_matches(']')
-                .trim()
-                .to_string();
-            if section == "lib" {
-                has_lib_section = true;
-            } else if section == "bin" {
-                has_bin_section = true;
-            }
-            continue;
-        }
-        let Some((lhs, rhs)) = clean.split_once('=') else {
-            continue;
+    let Ok(doc) = toml::from_str::<ManifestSummaryDoc>(raw) else {
+        return ParsedManifest {
+            edition: None,
+            rust_version: None,
+            package_name: None,
+            has_lib_section: false,
+            has_bin_section: false,
+            features: Vec::new(),
+            deps: Vec::new(),
         };
-        let key = lhs.trim();
-        let val = rhs.trim();
-        let unquoted = val.trim_matches('"').trim_matches('\'').to_string();
+    };
 
-        if matches!(section.as_str(), "package" | "workspace.package") {
-            match key {
-                "edition" if edition.is_none() => edition = Some(unquoted),
-                "rust-version" if rust_version.is_none() => rust_version = Some(unquoted),
-                "name" if section == "package" => package_name = Some(unquoted),
-                _ => {}
-            }
-        } else if section == "features" {
-            features.push(key.to_string());
-        } else if is_dep_section(&section) {
-            if let Some(sub) = dep_subtable_name(&section) {
-                let ver = if key == "version" {
-                    Some(unquoted)
-                } else {
-                    None
-                };
-                deps.push((sub.to_string(), ver));
-            } else if !key.contains('.') {
-                let ver = extract_inline_version(val);
-                deps.push((key.to_string(), ver));
-            }
+    let ws_pkg = doc.workspace.as_ref().and_then(|w| w.package.as_ref());
+    let pkg = doc.package.as_ref();
+    let edition = pkg
+        .and_then(|p| p.edition.as_ref())
+        .and_then(toml::Value::as_str)
+        .or_else(|| {
+            ws_pkg
+                .and_then(|p| p.edition.as_ref())
+                .and_then(toml::Value::as_str)
+        })
+        .map(ToString::to_string);
+    let rust_version = pkg
+        .and_then(|p| p.rust_version.as_ref())
+        .and_then(toml::Value::as_str)
+        .or_else(|| {
+            ws_pkg
+                .and_then(|p| p.rust_version.as_ref())
+                .and_then(toml::Value::as_str)
+        })
+        .map(ToString::to_string);
+    let package_name = pkg.and_then(|p| p.name.as_deref()).map(ToString::to_string);
+    let features: Vec<String> = doc.features.unwrap_or_default().into_keys().collect();
+
+    let mut deps = Vec::new();
+    let ws_deps = doc.workspace.and_then(|w| w.dependencies);
+    for table in [
+        doc.dependencies,
+        doc.dev_dependencies,
+        doc.build_dependencies,
+        ws_deps,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for (name, spec) in table {
+            let ver = extract_toml_dep_version(&spec);
+            deps.push((name, ver));
         }
     }
-    features.sort();
+
     ParsedManifest {
         edition,
         rust_version,
         package_name,
-        has_lib_section,
-        has_bin_section,
+        has_lib_section: doc.lib.is_some(),
+        has_bin_section: !doc.bin.is_empty(),
         features,
         deps,
     }
 }
 
-fn is_dep_section(section: &str) -> bool {
-    matches!(
-        section,
-        "dependencies" | "dev-dependencies" | "build-dependencies" | "workspace.dependencies"
-    ) || section.ends_with(".dependencies")
-        || section.starts_with("dependencies.")
-        || section.starts_with("dev-dependencies.")
-        || section.starts_with("workspace.dependencies.")
-}
-
-fn dep_subtable_name(section: &str) -> Option<&str> {
-    for prefix in [
-        "dependencies.",
-        "dev-dependencies.",
-        "build-dependencies.",
-        "workspace.dependencies.",
-    ] {
-        if let Some(rest) = section.strip_prefix(prefix) {
-            return Some(rest.split('.').next().unwrap_or(rest));
-        }
+fn extract_toml_dep_version(spec: &toml::Value) -> Option<String> {
+    if let Some(s) = spec.as_str() {
+        return Some(s.to_string());
     }
-    None
-}
-
-fn extract_inline_version(val: &str) -> Option<String> {
-    let trimmed = val.trim();
-    if trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2 {
-        return Some(trimmed[1..trimmed.len() - 1].to_string());
-    }
-    if trimmed.starts_with('{') {
-        for seg in trimmed.trim_matches(['{', '}']).split(',') {
-            if let Some((k, v)) = seg.split_once('=')
-                && k.trim() == "version"
-            {
-                return Some(v.trim().trim_matches('"').trim_matches('\'').to_string());
-            }
-        }
-    }
-    None
+    spec.as_table()
+        .and_then(|t| t.get("version"))
+        .and_then(toml::Value::as_str)
+        .map(ToString::to_string)
 }
 
 fn read_lock_versions(lock_path: &Path) -> BTreeMap<String, Vec<String>> {
@@ -339,29 +331,11 @@ fn read_lock_versions(lock_path: &Path) -> BTreeMap<String, Vec<String>> {
     let Ok(raw) = fs::read_to_string(lock_path) else {
         return map;
     };
-    let mut cur_name: Option<String> = None;
-    let mut cur_ver: Option<String> = None;
-    for raw_line in raw.lines() {
-        let line = raw_line.trim();
-        if line == "[[package]]" {
-            if let (Some(n), Some(v)) = (cur_name.take(), cur_ver.take()) {
-                map.entry(n).or_default().push(v);
-            }
-            cur_name = None;
-            cur_ver = None;
-            continue;
-        }
-        if let Some((k, v)) = line.split_once('=') {
-            let val = v.trim().trim_matches('"').to_string();
-            if k.trim() == "name" {
-                cur_name = Some(val);
-            } else if k.trim() == "version" {
-                cur_ver = Some(val);
-            }
-        }
-    }
-    if let (Some(n), Some(v)) = (cur_name, cur_ver) {
-        map.entry(n).or_default().push(v);
+    let Ok(doc) = toml::from_str::<LockSummaryDoc>(&raw) else {
+        return map;
+    };
+    for pkg in doc.package {
+        map.entry(pkg.name).or_default().push(pkg.version);
     }
     map
 }

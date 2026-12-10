@@ -4,6 +4,7 @@ use std::path::Path;
 
 use core_contract::types::{CodeAssumptions, FileScope, Finding, Lang};
 use core_scanner::walker::{ScannedFile, read_file_text};
+use rayon::prelude::*;
 
 use crate::scan_checks::{
     check_unsafe_and_lint_attrs, collect_rust_assumptions_impl, has_box_dyn_error_pub_api,
@@ -28,32 +29,13 @@ pub fn scan_rust_sources(root: &Path, files: &[ScannedFile]) -> Vec<Finding> {
         .collect();
 
     if rust_files.len() >= 8 {
-        let workers = std::thread::available_parallelism()
-            .map(std::num::NonZeroUsize::get)
-            .unwrap_or(4)
-            .min(rust_files.len());
-        let chunk_size = rust_files.len().div_ceil(workers);
-        let mut all = Vec::new();
-        std::thread::scope(|scope| {
-            let handles: Vec<_> = rust_files
-                .chunks(chunk_size)
-                .map(|chunk| {
-                    scope.spawn(move || {
-                        let mut local = Vec::new();
-                        for file in chunk {
-                            local.extend(scan_single_rust_file(root, file));
-                        }
-                        local
-                    })
-                })
-                .collect();
-            for h in handles {
-                if let Ok(mut items) = h.join() {
-                    all.append(&mut items);
-                }
-            }
-        });
-        return all;
+        return rust_files
+            .par_iter()
+            .map(|file| scan_single_rust_file(root, file))
+            .collect::<Vec<Vec<Finding>>>()
+            .into_iter()
+            .flatten()
+            .collect();
     }
 
     let mut out = Vec::new();

@@ -23,6 +23,7 @@ pack-rust.workspace = true
 pack-go.workspace = true
 pack-ts.workspace = true
 pack-wire.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

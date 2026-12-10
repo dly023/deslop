@@ -6,6 +6,8 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+use wait_timeout::ChildExt;
+
 use crate::fs::sanitize_terminal_text;
 
 const MAX_PIPE_BYTES: usize = 8 * 1024 * 1024;
@@ -88,23 +90,17 @@ pub fn run_command_bounded_env(
     });
 
     let deadline = Duration::from_millis(timeout_ms);
-    let mut timed_out = false;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => break Some(st),
-            Ok(None) => {
-                if start.elapsed() >= deadline {
-                    timed_out = true;
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break None;
-                }
-                std::thread::sleep(Duration::from_millis(15));
-            }
-            Err(err) => {
-                let _ = child.kill();
-                return Err(format!("Failed while waiting for '{program}': {err}."));
-            }
+    let (status, timed_out) = match child.wait_timeout(deadline) {
+        Ok(Some(st)) => (Some(st), false),
+        Ok(None) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            (None, true)
+        }
+        Err(err) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("Failed while waiting for '{program}': {err}."));
         }
     };
 

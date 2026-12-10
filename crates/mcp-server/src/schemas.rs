@@ -1,8 +1,6 @@
 //! JSON Schema, `outputSchema`, and tool annotations for MCP `tools/list`.
 
-use std::collections::BTreeMap;
-
-use core_contract::json::Value;
+use serde_json::{Map, Value, json};
 
 #[derive(Clone, Copy)]
 struct ToolMeta {
@@ -136,26 +134,20 @@ pub(crate) fn tool_definitions() -> Value {
     let tools: Vec<Value> = specs
         .into_iter()
         .map(|(meta, schema, out_schema)| {
-            let mut ann = BTreeMap::new();
-            ann.insert("readOnlyHint".to_string(), Value::Bool(meta.read_only));
-            ann.insert("destructiveHint".to_string(), Value::Bool(false));
-            ann.insert("idempotentHint".to_string(), Value::Bool(meta.idempotent));
-
-            let mut m = BTreeMap::new();
-            m.insert("name".to_string(), Value::Str(meta.name.to_string()));
-            m.insert(
-                "description".to_string(),
-                Value::Str(meta.description.to_string()),
-            );
-            m.insert("inputSchema".to_string(), schema);
-            m.insert("outputSchema".to_string(), out_schema);
-            m.insert("annotations".to_string(), Value::Object(ann));
-            Value::Object(m)
+            json!({
+                "name": meta.name,
+                "description": meta.description,
+                "inputSchema": schema,
+                "outputSchema": out_schema,
+                "annotations": {
+                    "readOnlyHint": meta.read_only,
+                    "destructiveHint": false,
+                    "idempotentHint": meta.idempotent,
+                },
+            })
         })
         .collect();
-    let mut root = BTreeMap::new();
-    root.insert("tools".to_string(), Value::Array(tools));
-    Value::Object(root)
+    json!({ "tools": tools })
 }
 
 fn schema_empty() -> Value {
@@ -305,39 +297,26 @@ fn schema_crate_context() -> Value {
 }
 
 fn obj_schema(props: &[(&str, &str, &str)], required: &[&str]) -> Value {
-    let mut prop_map = BTreeMap::new();
+    let mut prop_map = Map::new();
     for &(name, ty, desc) in props {
-        let mut p = BTreeMap::new();
-        p.insert("type".to_string(), Value::Str(ty.to_string()));
-        p.insert("description".to_string(), Value::Str(desc.to_string()));
-        prop_map.insert(name.to_string(), Value::Object(p));
+        prop_map.insert(name.to_string(), json!({ "type": ty, "description": desc }));
     }
-    let mut root = BTreeMap::new();
-    root.insert("type".to_string(), Value::Str("object".to_string()));
+    let mut root = Map::new();
+    root.insert("type".to_string(), json!("object"));
     root.insert("properties".to_string(), Value::Object(prop_map));
     if !required.is_empty() {
-        root.insert(
-            "required".to_string(),
-            Value::Array(
-                required
-                    .iter()
-                    .map(|r| Value::Str((*r).to_string()))
-                    .collect(),
-            ),
-        );
+        root.insert("required".to_string(), json!(required));
     }
     Value::Object(root)
 }
 
 fn output_object_schema(props: &[(&str, &str)]) -> Value {
-    let mut prop_map = BTreeMap::new();
+    let mut prop_map = Map::new();
     for &(name, ty) in props {
-        let mut p = BTreeMap::new();
-        p.insert("type".to_string(), Value::Str(ty.to_string()));
-        prop_map.insert(name.to_string(), Value::Object(p));
+        prop_map.insert(name.to_string(), json!({ "type": ty }));
     }
-    let mut root = BTreeMap::new();
-    root.insert("type".to_string(), Value::Str("object".to_string()));
-    root.insert("properties".to_string(), Value::Object(prop_map));
-    Value::Object(root)
+    json!({
+        "type": "object",
+        "properties": Value::Object(prop_map),
+    })
 }

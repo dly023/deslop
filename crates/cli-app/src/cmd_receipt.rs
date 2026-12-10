@@ -3,7 +3,6 @@
 use std::fs;
 use std::path::Path;
 
-use core_contract::json::{JsonStyle, to_json_string};
 use core_ratchet::waiver::{record_project_waiver, waiver_to_json_value};
 use core_receipt::builder::receipt_from_json;
 use core_receipt::diff::{diff_receipts, diff_to_json};
@@ -110,10 +109,8 @@ pub(crate) fn handle_waive(
     match record_project_waiver(root, rule, reason, file, expires_on) {
         Ok(entry) => {
             if output == CliOutput::Json {
-                write_out(&to_json_string(
-                    &waiver_to_json_value(&entry),
-                    JsonStyle::Pretty,
-                ));
+                let val = waiver_to_json_value(&entry);
+                write_out(&format!("{val:#}\n"));
             } else {
                 write_out(&format!(
                     "Recorded waiver for '{}' in .deslop/waivers.json.\nNote: active waivers mark verification receipts TAINTED until resolved.\n",
@@ -136,7 +133,8 @@ pub(crate) fn handle_selftest(
 ) -> i32 {
     let rep = run_selftest(packs, mode);
     if output == CliOutput::Json {
-        write_out(&to_json_string(&rep.to_json_value(), JsonStyle::Pretty));
+        let val = rep.to_json_value();
+        write_out(&format!("{val:#}\n"));
     } else {
         write_out(&rep.render_human());
     }

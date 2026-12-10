@@ -1,12 +1,12 @@
 //! Parses `cargo build --timings` HTML reports and correlates slow crates with `Cargo.lock` duplicates.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use core_contract::json::{Value, parse_json};
 use core_io::run_command_bounded;
+use serde_json::{Value, json};
 
 use crate::deps::analyze_cargo_lock;
 
@@ -40,24 +40,18 @@ impl TimingsReport {
             .slowest_units
             .into_iter()
             .map(|u| {
-                let mut m = BTreeMap::new();
-                m.insert("name".to_string(), Value::Str(u.name));
-                m.insert("target".to_string(), Value::Str(u.target));
-                m.insert(
-                    "duration_ms".to_string(),
-                    Value::Int(i64::try_from(u.duration_ms).unwrap_or(i64::MAX)),
-                );
-                m.insert(
-                    "is_duplicate_in_lock".to_string(),
-                    Value::Bool(u.is_duplicate_in_lock),
-                );
-                Value::Object(m)
+                json!({
+                    "name": u.name,
+                    "target": u.target,
+                    "duration_ms": u.duration_ms,
+                    "is_duplicate_in_lock": u.is_duplicate_in_lock,
+                })
             })
             .collect();
-        let mut obj = BTreeMap::new();
-        obj.insert("source_file".to_string(), Value::Str(self.source_file));
-        obj.insert("slowest_units".to_string(), Value::Array(units));
-        Value::Object(obj)
+        json!({
+            "source_file": self.source_file,
+            "slowest_units": units,
+        })
     }
 
     /// Formats a human-readable summary of the slowest build units.
@@ -135,7 +129,8 @@ pub fn parse_unit_data_from_html(
         "Could not locate closing `]` for `UNIT_DATA` in timing HTML.".to_string()
     })?;
 
-    let parsed = parse_json(json_slice)?;
+    let parsed: Value = serde_json::from_str(json_slice)
+        .map_err(|err| format!("Timing HTML `UNIT_DATA` JSON is malformed: {err}"))?;
     let arr = parsed
         .as_array()
         .ok_or_else(|| "`UNIT_DATA` in timing HTML is not a JSON array.".to_string())?;
@@ -158,18 +153,11 @@ pub fn parse_unit_data_from_html(
             .and_then(Value::as_str)
             .unwrap_or("lib")
             .to_string();
-        let secs = match obj.get("duration") {
-            Some(Value::Float(f)) if *f >= 0.0 => *f,
-            Some(Value::Int(i)) if *i >= 0 => {
-                #[expect(
-                    clippy::cast_precision_loss,
-                    reason = "Timing seconds fit cleanly in f64"
-                )]
-                let v = *i as f64;
-                v
-            }
-            _ => 0.0,
-        };
+        let secs = obj
+            .get("duration")
+            .and_then(Value::as_f64)
+            .filter(|f| *f >= 0.0)
+            .unwrap_or(0.0);
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -269,7 +257,7 @@ fn cargo_target_directory(root: &Path) -> Option<PathBuf> {
     if out.exit_code != Some(0) || out.timed_out {
         return None;
     }
-    let val = parse_json(&out.stdout).ok()?;
+    let val: Value = serde_json::from_str(&out.stdout).ok()?;
     let target_dir = val
         .as_object()?
         .get("target_directory")

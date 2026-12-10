@@ -1,12 +1,11 @@
 //! CLI handlers for `deslop ai` (`sync`, `review-copy`, `crate-context`).
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use ai_harness::review_packet::build_copy_review_packet;
 use ai_harness::sync::{SyncMode, sync_harnesses};
-use core_contract::json::{JsonStyle, Value, to_json_string};
 use pack_rust::crate_context::{build_crate_context, inspect_crate_surface, write_crate_context};
+use serde_json::json;
 
 use crate::args::{CliOutput, CrateContextMode};
 use crate::help::all_help_pages;
@@ -16,7 +15,8 @@ pub(crate) fn handle_ai_sync(out_dir: &Path, mode: SyncMode, output: CliOutput) 
     match sync_harnesses(out_dir, mode) {
         Ok(rep) => {
             if output == CliOutput::Json {
-                write_out(&to_json_string(&rep.to_json_value(), JsonStyle::Pretty));
+                let val = rep.to_json_value();
+                write_out(&format!("{val:#}\n"));
             } else if mode == SyncMode::Check {
                 if rep.in_sync {
                     write_out(&format!(
@@ -59,9 +59,8 @@ pub(crate) fn handle_ai_review_copy(output: CliOutput) -> i32 {
         ],
     );
     if output == CliOutput::Json {
-        let mut m = BTreeMap::new();
-        m.insert("packet_markdown".to_string(), Value::Str(packet));
-        write_out(&to_json_string(&Value::Object(m), JsonStyle::Pretty));
+        let obj = json!({ "packet_markdown": packet });
+        write_out(&format!("{obj:#}\n"));
     } else {
         write_out(&packet);
     }
@@ -78,7 +77,8 @@ pub(crate) fn handle_ai_crate_context(
         return match inspect_crate_surface(root, name) {
             Ok(api) => {
                 if output == CliOutput::Json {
-                    write_out(&to_json_string(&api.to_json_value(), JsonStyle::Pretty));
+                    let val = api.to_json_value();
+                    write_out(&format!("{val:#}\n"));
                 } else {
                     write_out(&api.render_markdown());
                 }
@@ -98,10 +98,8 @@ pub(crate) fn handle_ai_crate_context(
     match res {
         Ok((rep, written_path)) => {
             if output == CliOutput::Json {
-                write_out(&to_json_string(
-                    &rep.to_json_value(written_path.as_deref()),
-                    JsonStyle::Pretty,
-                ));
+                let val = rep.to_json_value(written_path.as_deref());
+                write_out(&format!("{val:#}\n"));
             } else {
                 write_out(&rep.markdown);
                 if let Some(p) = written_path {

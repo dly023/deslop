@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use core_contract::json::Value;
 use core_contract::types::{
     CodeAssumptions, Finding, Lang, RepoConfig, RuleSpec, Status, StepResult,
 };
 use core_scanner::walker::ScannedFile;
+use serde_json::{Value, json};
 
 /// Context passed into static D0 scanning hooks.
 #[derive(Debug, Clone)]
@@ -164,21 +164,21 @@ pub fn doctor_checks_to_json(checks: &[DoctorCheck]) -> Value {
     let items: Vec<Value> = checks
         .iter()
         .map(|c| {
-            let mut m = BTreeMap::new();
-            m.insert("name".to_string(), Value::Str(c.name.clone()));
             let lvl = match c.level {
                 ProbeLevel::Healthy => "healthy",
                 ProbeLevel::Degraded => "degraded",
                 ProbeLevel::Blocking => "blocking",
             };
-            m.insert("level".to_string(), Value::Str(lvl.to_string()));
-            m.insert("observation".to_string(), Value::Str(c.observation.clone()));
-            m.insert("action".to_string(), Value::Str(c.action.clone()));
-            Value::Object(m)
+            json!({
+                "name": c.name,
+                "level": lvl,
+                "observation": c.observation,
+                "action": c.action,
+            })
         })
         .collect();
-    let mut obj = BTreeMap::new();
-    obj.insert("blocking".to_string(), Value::Bool(has_blocking));
-    obj.insert("checks".to_string(), Value::Array(items));
-    Value::Object(obj)
+    json!({
+        "blocking": has_blocking,
+        "checks": items,
+    })
 }

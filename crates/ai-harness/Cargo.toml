@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 core-contract.workspace = true
 core-io.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

@@ -1,9 +1,7 @@
 //! Command handlers wiring CLI inputs to `core-*`, `pack-*`, `ai-harness`, and `mcp-server`.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
-use core_contract::json::{JsonStyle, Value, to_json_string};
 use core_contract::types::{Phase, Status, StrictMode};
 use core_receipt::render::{render_check, render_gate_human};
 use core_runner::pack::{LanguagePack, ProbeLevel, doctor_checks_to_json, render_doctor_human};
@@ -14,6 +12,7 @@ use pack_go::GoPack;
 use pack_rust::RustPack;
 use pack_ts::TypeScriptPack;
 use pack_wire::WirePack;
+use serde_json::{Value, json};
 
 use crate::args::{CliOutput, Command, parse_args};
 use crate::cmd_ai::{handle_ai_crate_context, handle_ai_review_copy, handle_ai_sync};
@@ -113,10 +112,8 @@ fn handle_doctor(root: &Path, packs: &[&dyn LanguagePack], output: CliOutput) ->
     let checks = run_doctor(root, packs);
     let has_blocking = checks.iter().any(|c| c.level == ProbeLevel::Blocking);
     if output == CliOutput::Json {
-        write_out(&to_json_string(
-            &doctor_checks_to_json(&checks),
-            JsonStyle::Pretty,
-        ));
+        let val = doctor_checks_to_json(&checks);
+        write_out(&format!("{val:#}\n"));
     } else {
         write_out(&render_doctor_human(&checks));
     }
@@ -135,23 +132,19 @@ fn handle_init(
                 let arr: Vec<Value> = actions
                     .into_iter()
                     .map(|a| {
-                        let mut m = BTreeMap::new();
-                        m.insert("path".to_string(), Value::Str(a.rel_path));
-                        m.insert("disposition".to_string(), Value::Str(a.disposition));
-                        m.insert("purpose".to_string(), Value::Str(a.purpose));
-                        Value::Object(m)
+                        json!({
+                            "path": a.rel_path,
+                            "disposition": a.disposition,
+                            "purpose": a.purpose,
+                        })
                     })
                     .collect();
-                let mut root_obj = BTreeMap::new();
-                root_obj.insert(
-                    "mode".to_string(),
-                    Value::Str(match apply {
-                        ApplyMode::DryRun => "dry-run".to_string(),
-                        ApplyMode::Apply => "apply".to_string(),
-                    }),
-                );
-                root_obj.insert("actions".to_string(), Value::Array(arr));
-                write_out(&to_json_string(&Value::Object(root_obj), JsonStyle::Pretty));
+                let mode_str = match apply {
+                    ApplyMode::DryRun => "dry-run",
+                    ApplyMode::Apply => "apply",
+                };
+                let root_obj = json!({ "mode": mode_str, "actions": arr });
+                write_out(&format!("{root_obj:#}\n"));
             } else {
                 let heading = match apply {
                     ApplyMode::DryRun => {
@@ -227,7 +220,13 @@ fn handle_gate(
     match run_gate(root, opts, packs) {
         Ok(rep) => {
             if output == CliOutput::Json {
-                write_out(&core_receipt::builder::receipt_to_json(&rep.receipt));
+                match core_receipt::builder::receipt_to_json(&rep.receipt) {
+                    Ok(json) => write_out(&json),
+                    Err(err) => {
+                        write_err(&format!("Gate failed: {err}\n"));
+                        return 1;
+                    }
+                }
             } else {
                 write_out(&render_gate_human(&rep.steps, &rep.receipt));
             }

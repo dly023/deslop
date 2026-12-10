@@ -10,6 +10,11 @@ publish = false
 core-contract.workspace = true
 core-io.workspace = true
 core-ratchet.workspace = true
+ignore.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

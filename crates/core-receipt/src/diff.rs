@@ -1,9 +1,7 @@
 //! Regression diffing between a base verification receipt and a head receipt (`deslop inspect --diff`).
 
-use std::collections::BTreeMap;
-
-use core_contract::json::{JsonStyle, Value, to_json_string};
 use core_contract::types::VerificationReceipt;
+use serde_json::json;
 
 /// Signed delta (`head - base`) across all safety, waiver, and gate metrics.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,31 +44,81 @@ pub struct ReceiptDiff {
     pub regression_reasons: Vec<String>,
 }
 
+struct MetricDeltas {
+    waived_delta: i64,
+    expired_waivers_delta: i64,
+    allow_attributes_delta: i64,
+    unsafe_blocks_delta: i64,
+    ffi_externs_delta: i64,
+    inline_asm_delta: i64,
+    skipped_steps_delta: i64,
+    degraded_steps_delta: i64,
+    errors_delta: i64,
+    warnings_delta: i64,
+    tests_passed_delta: i64,
+    tests_ignored_delta: i64,
+}
+
 /// Compares `base` vs. `head` and explains every regression in plain language.
 #[must_use]
 pub fn diff_receipts(base: &VerificationReceipt, head: &VerificationReceipt) -> ReceiptDiff {
-    let waived_delta = delta_usize(head.assumptions.waived_count, base.assumptions.waived_count);
-    let expired_waivers_delta = delta_usize(
-        head.assumptions.expired_waivers,
-        base.assumptions.expired_waivers,
-    );
-    let allow_attributes_delta = delta_usize(
-        head.assumptions.allow_attributes,
-        base.assumptions.allow_attributes,
-    );
-    let unsafe_blocks_delta = delta_usize(
-        head.assumptions.unsafe_blocks,
-        base.assumptions.unsafe_blocks,
-    );
-    let ffi_externs_delta = delta_usize(head.assumptions.ffi_externs, base.assumptions.ffi_externs);
-    let inline_asm_delta = delta_usize(head.assumptions.inline_asm, base.assumptions.inline_asm);
-    let skipped_steps_delta = delta_usize(head.skipped_steps.len(), base.skipped_steps.len());
-    let degraded_steps_delta = delta_usize(head.degraded_steps.len(), base.degraded_steps.len());
-    let errors_delta = delta_usize(head.audit.errors, base.audit.errors);
-    let warnings_delta = delta_usize(head.audit.warnings, base.audit.warnings);
-    let tests_passed_delta = delta_usize(head.tests.passed, base.tests.passed);
-    let tests_ignored_delta = delta_usize(head.tests.ignored, base.tests.ignored);
+    let deltas = compute_deltas(base, head);
+    let mut regression_reasons = collect_step_and_safety_regressions(base, head, &deltas);
+    collect_test_and_audit_regressions(base, head, &deltas, &mut regression_reasons);
 
+    ReceiptDiff {
+        regressed: !regression_reasons.is_empty(),
+        base_git_head: base.git_head.clone(),
+        head_git_head: head.git_head.clone(),
+        base_tainted: base.tainted,
+        head_tainted: head.tainted,
+        waived_delta: deltas.waived_delta,
+        expired_waivers_delta: deltas.expired_waivers_delta,
+        allow_attributes_delta: deltas.allow_attributes_delta,
+        unsafe_blocks_delta: deltas.unsafe_blocks_delta,
+        ffi_externs_delta: deltas.ffi_externs_delta,
+        inline_asm_delta: deltas.inline_asm_delta,
+        skipped_steps_delta: deltas.skipped_steps_delta,
+        degraded_steps_delta: deltas.degraded_steps_delta,
+        errors_delta: deltas.errors_delta,
+        warnings_delta: deltas.warnings_delta,
+        tests_passed_delta: deltas.tests_passed_delta,
+        tests_ignored_delta: deltas.tests_ignored_delta,
+        regression_reasons,
+    }
+}
+
+fn compute_deltas(base: &VerificationReceipt, head: &VerificationReceipt) -> MetricDeltas {
+    MetricDeltas {
+        waived_delta: delta_usize(head.assumptions.waived_count, base.assumptions.waived_count),
+        expired_waivers_delta: delta_usize(
+            head.assumptions.expired_waivers,
+            base.assumptions.expired_waivers,
+        ),
+        allow_attributes_delta: delta_usize(
+            head.assumptions.allow_attributes,
+            base.assumptions.allow_attributes,
+        ),
+        unsafe_blocks_delta: delta_usize(
+            head.assumptions.unsafe_blocks,
+            base.assumptions.unsafe_blocks,
+        ),
+        ffi_externs_delta: delta_usize(head.assumptions.ffi_externs, base.assumptions.ffi_externs),
+        inline_asm_delta: delta_usize(head.assumptions.inline_asm, base.assumptions.inline_asm),
+        skipped_steps_delta: delta_usize(head.skipped_steps.len(), base.skipped_steps.len()),
+        degraded_steps_delta: delta_usize(head.degraded_steps.len(), base.degraded_steps.len()),
+        errors_delta: delta_usize(head.audit.errors, base.audit.errors),
+        warnings_delta: delta_usize(head.audit.warnings, base.audit.warnings),
+        tests_passed_delta: delta_usize(head.tests.passed, base.tests.passed),
+        tests_ignored_delta: delta_usize(head.tests.ignored, base.tests.ignored),
+    }
+}
+
+fn collect_step_and_safety_regressions(
+    base: &VerificationReceipt,
+    head: &VerificationReceipt,
+    deltas: &MetricDeltas,
+) -> Vec<String> {
     let mut regression_reasons = Vec::new();
     if !head.failed_steps.is_empty() {
         regression_reasons.push(format!(
@@ -84,54 +132,73 @@ pub fn diff_receipts(base: &VerificationReceipt, head: &VerificationReceipt) -> 
             head.taint_reasons.join("; ")
         ));
     }
-    if waived_delta > 0 {
+    if deltas.waived_delta > 0 {
         regression_reasons.push(format!(
-            "Active rule waivers increased by +{waived_delta}. Fix the code instead of hiding violations behind new waivers."
+            "Active rule waivers increased by +{}. Fix the code instead of hiding violations behind new waivers.",
+            deltas.waived_delta
         ));
     }
-    if expired_waivers_delta > 0 {
+    if deltas.expired_waivers_delta > 0 {
         regression_reasons.push(format!(
-            "Expired waivers increased by +{expired_waivers_delta}. Resolve or remove expired waivers."
+            "Expired waivers increased by +{}. Resolve or remove expired waivers.",
+            deltas.expired_waivers_delta
         ));
     }
-    if allow_attributes_delta > 0 {
+    if deltas.allow_attributes_delta > 0 {
         regression_reasons.push(format!(
-            "Lint #[allow] suppressions increased by +{allow_attributes_delta}. Fix the underlying lint or replace #[allow] with a narrowly scoped `#[expect(..., reason = \"...\")]`."
+            "Lint #[allow] suppressions increased by +{}. Fix the underlying lint or replace #[allow] with a narrowly scoped `#[expect(..., reason = \"...\")]`.",
+            deltas.allow_attributes_delta
         ));
     }
-    if unsafe_blocks_delta > 0 {
+    if deltas.unsafe_blocks_delta > 0 {
         regression_reasons.push(format!(
-            "Production `unsafe` blocks increased by +{unsafe_blocks_delta}. Audit adjacent `// SAFETY:` invariants or remove the `unsafe` block before merging."
+            "Production `unsafe` blocks increased by +{}. Audit adjacent `// SAFETY:` invariants or remove the `unsafe` block before merging.",
+            deltas.unsafe_blocks_delta
         ));
     }
-    if ffi_externs_delta > 0 {
+    if deltas.ffi_externs_delta > 0 {
         regression_reasons.push(format!(
-            "Production `extern` foreign-function (FFI) boundaries increased by +{ffi_externs_delta}. Audit adjacent `// SAFETY:` invariants or minimize FFI exposure before merging."
+            "Production `extern` foreign-function (FFI) boundaries increased by +{}. Audit adjacent `// SAFETY:` invariants or minimize FFI exposure before merging.",
+            deltas.ffi_externs_delta
         ));
     }
-    if inline_asm_delta > 0 {
+    if deltas.inline_asm_delta > 0 {
         regression_reasons.push(format!(
-            "Inline assembly blocks increased by +{inline_asm_delta}. Audit adjacent `// SAFETY:` invariants or replace with safe portable code before merging."
+            "Inline assembly blocks increased by +{}. Audit adjacent `// SAFETY:` invariants or replace with safe portable code before merging.",
+            deltas.inline_asm_delta
         ));
     }
-    if skipped_steps_delta > 0 {
+    regression_reasons
+}
+
+fn collect_test_and_audit_regressions(
+    base: &VerificationReceipt,
+    head: &VerificationReceipt,
+    deltas: &MetricDeltas,
+    regression_reasons: &mut Vec<String>,
+) {
+    if deltas.skipped_steps_delta > 0 {
         regression_reasons.push(format!(
-            "Skipped gate steps increased by +{skipped_steps_delta}. Re-run `deslop gate` without `--skip`."
+            "Skipped gate steps increased by +{}. Re-run `deslop gate` without `--skip`.",
+            deltas.skipped_steps_delta
         ));
     }
-    if degraded_steps_delta > 0 {
+    if deltas.degraded_steps_delta > 0 {
         regression_reasons.push(format!(
-            "Degraded gate steps increased by +{degraded_steps_delta}. Run `deslop doctor` to install the missing tool(s) and re-run `deslop gate`."
+            "Degraded gate steps increased by +{}. Run `deslop doctor` to install the missing tool(s) and re-run `deslop gate`.",
+            deltas.degraded_steps_delta
         ));
     }
-    if errors_delta > 0 {
+    if deltas.errors_delta > 0 {
         regression_reasons.push(format!(
-            "Static audit errors increased by +{errors_delta}. Run `deslop check` to inspect and fix each finding."
+            "Static audit errors increased by +{}. Run `deslop check` to inspect and fix each finding.",
+            deltas.errors_delta
         ));
     }
-    if warnings_delta > 0 {
+    if deltas.warnings_delta > 0 {
         regression_reasons.push(format!(
-            "Static audit warnings increased by +{warnings_delta}. Run `deslop check` to inspect and fix each warning."
+            "Static audit warnings increased by +{}. Run `deslop check` to inspect and fix each warning.",
+            deltas.warnings_delta
         ));
     }
     if base.tests.passed > 0 && head.tests.passed < base.tests.passed {
@@ -141,107 +208,38 @@ pub fn diff_receipts(base: &VerificationReceipt, head: &VerificationReceipt) -> 
             base.tests.passed, head.tests.passed
         ));
     }
-    if tests_ignored_delta > 0 {
+    if deltas.tests_ignored_delta > 0 {
         regression_reasons.push(format!(
-            "Ignored/skipped test count increased by +{tests_ignored_delta} ({} -> {}). Fix ignored tests instead of silencing them.",
-            base.tests.ignored, head.tests.ignored
+            "Ignored/skipped test count increased by +{}. Fix ignored tests instead of silencing them.",
+            deltas.tests_ignored_delta
         ));
-    }
-
-    ReceiptDiff {
-        regressed: !regression_reasons.is_empty(),
-        base_git_head: base.git_head.clone(),
-        head_git_head: head.git_head.clone(),
-        base_tainted: base.tainted,
-        head_tainted: head.tainted,
-        waived_delta,
-        expired_waivers_delta,
-        allow_attributes_delta,
-        unsafe_blocks_delta,
-        ffi_externs_delta,
-        inline_asm_delta,
-        skipped_steps_delta,
-        degraded_steps_delta,
-        errors_delta,
-        warnings_delta,
-        tests_passed_delta,
-        tests_ignored_delta,
-        regression_reasons,
     }
 }
 
 /// Serializes `ReceiptDiff` to JSON.
 #[must_use]
 pub fn diff_to_json(diff: &ReceiptDiff) -> String {
-    let mut obj = BTreeMap::new();
-    obj.insert("regressed".to_string(), Value::Bool(diff.regressed));
-    obj.insert(
-        "base_git_head".to_string(),
-        diff.base_git_head
-            .as_ref()
-            .map_or(Value::Null, |s| Value::Str(s.clone())),
-    );
-    obj.insert(
-        "head_git_head".to_string(),
-        diff.head_git_head
-            .as_ref()
-            .map_or(Value::Null, |s| Value::Str(s.clone())),
-    );
-    obj.insert("base_tainted".to_string(), Value::Bool(diff.base_tainted));
-    obj.insert("head_tainted".to_string(), Value::Bool(diff.head_tainted));
-    obj.insert("waived_delta".to_string(), Value::Int(diff.waived_delta));
-    obj.insert(
-        "expired_waivers_delta".to_string(),
-        Value::Int(diff.expired_waivers_delta),
-    );
-    obj.insert(
-        "allow_attributes_delta".to_string(),
-        Value::Int(diff.allow_attributes_delta),
-    );
-    obj.insert(
-        "unsafe_blocks_delta".to_string(),
-        Value::Int(diff.unsafe_blocks_delta),
-    );
-    obj.insert(
-        "ffi_externs_delta".to_string(),
-        Value::Int(diff.ffi_externs_delta),
-    );
-    obj.insert(
-        "inline_asm_delta".to_string(),
-        Value::Int(diff.inline_asm_delta),
-    );
-    obj.insert(
-        "skipped_steps_delta".to_string(),
-        Value::Int(diff.skipped_steps_delta),
-    );
-    obj.insert(
-        "degraded_steps_delta".to_string(),
-        Value::Int(diff.degraded_steps_delta),
-    );
-    obj.insert("errors_delta".to_string(), Value::Int(diff.errors_delta));
-    obj.insert(
-        "warnings_delta".to_string(),
-        Value::Int(diff.warnings_delta),
-    );
-    obj.insert(
-        "tests_passed_delta".to_string(),
-        Value::Int(diff.tests_passed_delta),
-    );
-    obj.insert(
-        "tests_ignored_delta".to_string(),
-        Value::Int(diff.tests_ignored_delta),
-    );
-    obj.insert(
-        "regression_reasons".to_string(),
-        Value::Array(
-            diff.regression_reasons
-                .iter()
-                .cloned()
-                .map(Value::Str)
-                .collect(),
-        ),
-    );
-    to_json_string(&Value::Object(obj), JsonStyle::Pretty)
+    let obj = json!({
+        "regressed": diff.regressed,
+        "base_git_head": diff.base_git_head,
+        "head_git_head": diff.head_git_head,
+        "base_tainted": diff.base_tainted,
+        "head_tainted": diff.head_tainted,
+        "waived_delta": diff.waived_delta,
+        "expired_waivers_delta": diff.expired_waivers_delta,
+        "allow_attributes_delta": diff.allow_attributes_delta,
+        "unsafe_blocks_delta": diff.unsafe_blocks_delta,
+        "ffi_externs_delta": diff.ffi_externs_delta,
+        "inline_asm_delta": diff.inline_asm_delta,
+        "skipped_steps_delta": diff.skipped_steps_delta,
+        "degraded_steps_delta": diff.degraded_steps_delta,
+        "errors_delta": diff.errors_delta,
+        "warnings_delta": diff.warnings_delta,
+        "tests_passed_delta": diff.tests_passed_delta,
+        "tests_ignored_delta": diff.tests_ignored_delta,
+        "regression_reasons": diff.regression_reasons,
+    });
+    format!("{obj:#}\n")
 }
 
 fn delta_usize(head: usize, base: usize) -> i64 {
@@ -252,6 +250,8 @@ fn delta_usize(head: usize, base: usize) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::builder::{GitDirtyState, ReceiptInput, build_receipt};
     use core_contract::types::{AuditSummary, CodeAssumptions};

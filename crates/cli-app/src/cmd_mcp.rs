@@ -1,11 +1,10 @@
 //! CLI handlers for `deslop mcp` (`serve`, `print`, `status`, `install`, `uninstall`).
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
-use core_contract::json::{JsonStyle, Value, to_json_string};
 use core_io::{probe_tool, run_command_bounded};
 use core_runner::pack::LanguagePack;
+use serde_json::json;
 
 use crate::args_mcp::{CliOutput, McpAction, McpClientFilter, McpDryRun, McpProvider, McpScope};
 use crate::help::all_help_pages;
@@ -111,17 +110,16 @@ fn handle_mcp_status(output: CliOutput) -> i32 {
             }
         };
         text.push_str(&format!("  {cli:<8}: {state} ({detail})\n"));
-        let mut m = BTreeMap::new();
-        m.insert("provider".to_string(), Value::Str(cli.to_string()));
-        m.insert("status".to_string(), Value::Str(state.to_string()));
-        m.insert("detail".to_string(), Value::Str(detail));
-        rows.push(Value::Object(m));
+        rows.push(json!({
+            "provider": cli,
+            "status": state,
+            "detail": detail,
+        }));
     }
 
     if output == CliOutput::Json {
-        let mut obj = BTreeMap::new();
-        obj.insert("providers".to_string(), Value::Array(rows));
-        write_out(&to_json_string(&Value::Object(obj), JsonStyle::Pretty));
+        let obj = json!({ "providers": rows });
+        write_out(&format!("{obj:#}\n"));
     } else {
         write_out(&text);
     }
@@ -212,22 +210,20 @@ fn handle_mcp_mutate(
         };
 
         text.push_str(&format!("[{status}] {cli}: {detail}\n"));
-        let mut m = BTreeMap::new();
-        m.insert("provider".to_string(), Value::Str(cli.to_string()));
-        m.insert("status".to_string(), Value::Str(status.to_string()));
-        m.insert("command".to_string(), Value::Str(rendered_cmd));
-        m.insert("detail".to_string(), Value::Str(detail));
-        results.push(Value::Object(m));
+        results.push(json!({
+            "provider": cli,
+            "status": status,
+            "command": rendered_cmd,
+            "detail": detail,
+        }));
     }
 
     if output == CliOutput::Json {
-        let mut obj = BTreeMap::new();
-        obj.insert(
-            "dry_run".to_string(),
-            Value::Bool(dry_run == McpDryRun::DryRun),
-        );
-        obj.insert("results".to_string(), Value::Array(results));
-        write_out(&to_json_string(&Value::Object(obj), JsonStyle::Pretty));
+        let obj = json!({
+            "dry_run": dry_run == McpDryRun::DryRun,
+            "results": results,
+        });
+        write_out(&format!("{obj:#}\n"));
     } else {
         write_out(&text);
     }

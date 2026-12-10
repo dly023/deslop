@@ -5,7 +5,9 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use core_contract::json::{Value, int_from_usize};
+use core_scanner::dsm::workspace_member_dirs;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
 
 const MAX_READ_BYTES: u64 = 256 * 1024;
 const MAX_DOC_LINES: usize = 6;
@@ -34,34 +36,19 @@ impl LocalCrateApi {
     /// Serializes this inspected crate API into a typed JSON object.
     #[must_use]
     pub fn to_json_value(&self) -> Value {
-        let mut m = BTreeMap::new();
-        m.insert("name".to_string(), Value::Str(self.name.clone()));
+        let mut m = Map::new();
+        m.insert("name".to_string(), json!(self.name));
         if let Some(ref ver) = self.version {
-            m.insert("version".to_string(), Value::Str(ver.clone()));
+            m.insert("version".to_string(), json!(ver));
         }
-        m.insert(
-            "source_root".to_string(),
-            Value::Str(self.source_root.clone()),
-        );
+        m.insert("source_root".to_string(), json!(self.source_root));
         if let Some(ref desc) = self.description {
-            m.insert("description".to_string(), Value::Str(desc.clone()));
+            m.insert("description".to_string(), json!(desc));
         }
-        m.insert(
-            "features".to_string(),
-            Value::Array(self.features.iter().cloned().map(Value::Str).collect()),
-        );
-        m.insert(
-            "doc_summary".to_string(),
-            Value::Array(self.doc_summary.iter().cloned().map(Value::Str).collect()),
-        );
-        m.insert(
-            "pub_item_count".to_string(),
-            int_from_usize(self.pub_items.len()),
-        );
-        m.insert(
-            "pub_items".to_string(),
-            Value::Array(self.pub_items.iter().cloned().map(Value::Str).collect()),
-        );
+        m.insert("features".to_string(), json!(self.features));
+        m.insert("doc_summary".to_string(), json!(self.doc_summary));
+        m.insert("pub_item_count".to_string(), json!(self.pub_items.len()));
+        m.insert("pub_items".to_string(), json!(self.pub_items));
         Value::Object(m)
     }
 
@@ -139,14 +126,7 @@ pub fn inspect_local_crate(
 
 fn find_workspace_crate_dir(root: &Path, target: &str) -> Option<PathBuf> {
     let mut dirs = vec![root.to_path_buf()];
-    if let Ok(entries) = fs::read_dir(root.join("crates")) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.is_dir() {
-                dirs.push(p);
-            }
-        }
-    }
+    dirs.extend(workspace_member_dirs(root));
     for dir in dirs {
         let manifest = dir.join("Cargo.toml");
         let Ok(raw) = read_bounded_non_symlink(&manifest) else {
@@ -280,41 +260,47 @@ fn parse_package_name(raw: &str) -> Option<String> {
     parse_manifest_meta(raw).name
 }
 
+#[derive(Deserialize)]
+struct CrateApiManifestDoc {
+    package: Option<CrateApiPkgDoc>,
+    features: Option<BTreeMap<String, toml::Value>>,
+}
+
+#[derive(Deserialize)]
+struct CrateApiPkgDoc {
+    name: Option<String>,
+    version: Option<toml::Value>,
+    description: Option<toml::Value>,
+}
+
 fn parse_manifest_meta(raw: &str) -> ManifestMeta {
-    let mut section = String::new();
-    let mut meta = ManifestMeta {
-        name: None,
-        version: None,
-        description: None,
-        features: Vec::new(),
-    };
-    for raw_line in raw.lines() {
-        let line = raw_line.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
-        }
-        if line.starts_with('[') && line.ends_with(']') {
-            section = line[1..line.len() - 1].trim().to_string();
-            continue;
-        }
-        let Some((lhs, rhs)) = line.split_once('=') else {
-            continue;
+    let Ok(doc) = toml::from_str::<CrateApiManifestDoc>(raw) else {
+        return ManifestMeta {
+            name: None,
+            version: None,
+            description: None,
+            features: Vec::new(),
         };
-        let key = lhs.trim();
-        let val = rhs.trim().trim_matches('"').trim_matches('\'').to_string();
-        if section == "package" {
-            match key {
-                "name" => meta.name = Some(val),
-                "version" if val != "{ workspace = true }" => meta.version = Some(val),
-                "description" => meta.description = Some(val),
-                _ => {}
-            }
-        } else if section == "features" {
-            meta.features.push(key.to_string());
-        }
+    };
+    let pkg = doc.package;
+    let name = pkg.as_ref().and_then(|p| p.name.clone());
+    let version = pkg
+        .as_ref()
+        .and_then(|p| p.version.as_ref())
+        .and_then(toml::Value::as_str)
+        .map(ToString::to_string);
+    let description = pkg
+        .as_ref()
+        .and_then(|p| p.description.as_ref())
+        .and_then(toml::Value::as_str)
+        .map(ToString::to_string);
+    let features: Vec<String> = doc.features.unwrap_or_default().into_keys().collect();
+    ManifestMeta {
+        name,
+        version,
+        description,
+        features,
     }
-    meta.features.sort();
-    meta
 }
 
 fn extract_lib_surface(src: &str) -> (Vec<String>, Vec<String>) {

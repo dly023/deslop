@@ -5,11 +5,11 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use core_contract::json::{Value, int_from_usize};
 use core_contract::types::{
     AuditSummary, CodeAssumptions, Lang, Status, TestCounts, VerificationReceipt,
 };
 use core_receipt::diff::diff_receipts;
+use serde_json::{Map, Value, json};
 
 use crate::pack::LanguagePack;
 use crate::runner::{CheckOptions, run_check};
@@ -89,28 +89,22 @@ impl SelftestReport {
             .rows
             .iter()
             .map(|r| {
-                let mut m = BTreeMap::new();
-                m.insert("id".to_string(), Value::Str(r.id.to_string()));
-                m.insert("lang".to_string(), Value::Str(r.lang.to_string()));
-                m.insert(
-                    "expected_check".to_string(),
-                    Value::Str(r.expected_check.to_string()),
-                );
-                m.insert(
-                    "outcome".to_string(),
-                    Value::Str(r.outcome.as_str().to_string()),
-                );
-                m.insert("detail".to_string(), Value::Str(r.detail.clone()));
-                Value::Object(m)
+                json!({
+                    "id": r.id,
+                    "lang": r.lang,
+                    "expected_check": r.expected_check,
+                    "outcome": r.outcome.as_str(),
+                    "detail": r.detail,
+                })
             })
             .collect();
-        let mut obj = BTreeMap::new();
-        obj.insert("passed".to_string(), Value::Bool(self.passed));
-        obj.insert("total".to_string(), int_from_usize(self.total));
-        obj.insert("caught".to_string(), int_from_usize(self.caught));
-        obj.insert("failed".to_string(), int_from_usize(self.failed));
+        let mut obj = Map::new();
+        obj.insert("passed".to_string(), json!(self.passed));
+        obj.insert("total".to_string(), json!(self.total));
+        obj.insert("caught".to_string(), json!(self.caught));
+        obj.insert("failed".to_string(), json!(self.failed));
         if let Some(ref dir) = self.scratch_dir {
-            obj.insert("scratch_dir".to_string(), Value::Str(dir.clone()));
+            obj.insert("scratch_dir".to_string(), json!(dir));
         }
         obj.insert("rows".to_string(), Value::Array(rows));
         Value::Object(obj)

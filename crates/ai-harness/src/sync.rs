@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use core_contract::json::{JsonStyle, Value, int_from_usize, to_json_string};
 use core_io::atomic_write;
+use serde_json::{Map, Value, json};
 
 use crate::catalog::{AGENTS, EVAL_RUBRIC_MD, PRINCIPLES_MD, SKILLS};
 
@@ -37,19 +37,13 @@ impl SyncReport {
     /// Serializes this harness sync report into a typed JSON object.
     #[must_use]
     pub fn to_json_value(&self) -> Value {
-        let mut m = BTreeMap::new();
-        m.insert("in_sync".to_string(), Value::Bool(self.in_sync));
-        m.insert("total_files".to_string(), int_from_usize(self.total_files));
-        m.insert("unchanged".to_string(), int_from_usize(self.unchanged));
-        m.insert(
-            "written".to_string(),
-            Value::Array(self.written.iter().cloned().map(Value::Str).collect()),
-        );
-        m.insert(
-            "drifted".to_string(),
-            Value::Array(self.drifted.iter().cloned().map(Value::Str).collect()),
-        );
-        Value::Object(m)
+        json!({
+            "in_sync": self.in_sync,
+            "total_files": self.total_files,
+            "unchanged": self.unchanged,
+            "written": self.written,
+            "drifted": self.drifted,
+        })
     }
 }
 
@@ -167,51 +161,46 @@ fn render_antigravity_manifest() -> String {
     let mut m = common_manifest_fields();
     m.insert(
         "$schema".to_string(),
-        Value::Str("https://agent-plugins.org/schemas/1.0.0/plugin.schema.json".to_string()),
+        json!("https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"),
     );
-    m.insert("skills".to_string(), Value::Str("./skills/".to_string()));
-    m.insert("agents".to_string(), Value::Str("./agents/".to_string()));
-    to_json_string(&Value::Object(m), JsonStyle::Pretty)
+    m.insert("skills".to_string(), json!("./skills/"));
+    m.insert("agents".to_string(), json!("./agents/"));
+    let root = Value::Object(m);
+    format!("{root:#}\n")
 }
 
 fn render_claude_manifest() -> String {
     let mut m = common_manifest_fields();
     m.insert(
         "$schema".to_string(),
-        Value::Str("https://json.schemastore.org/claude-code-plugin-manifest.json".to_string()),
+        json!("https://json.schemastore.org/claude-code-plugin-manifest.json"),
     );
-    m.insert("displayName".to_string(), Value::Str("deslop".to_string()));
-    to_json_string(&Value::Object(m), JsonStyle::Pretty)
+    m.insert("displayName".to_string(), json!("deslop"));
+    let root = Value::Object(m);
+    format!("{root:#}\n")
 }
 
 fn render_cursor_manifest() -> String {
     let mut m = common_manifest_fields();
-    m.insert("displayName".to_string(), Value::Str("deslop".to_string()));
-    m.insert("skills".to_string(), Value::Str("./skills/".to_string()));
-    m.insert("agents".to_string(), Value::Str("./agents/".to_string()));
-    to_json_string(&Value::Object(m), JsonStyle::Pretty)
+    m.insert("displayName".to_string(), json!("deslop"));
+    m.insert("skills".to_string(), json!("./skills/"));
+    m.insert("agents".to_string(), json!("./agents/"));
+    let root = Value::Object(m);
+    format!("{root:#}\n")
 }
 
-fn common_manifest_fields() -> BTreeMap<String, Value> {
-    let mut m = BTreeMap::new();
-    m.insert("name".to_string(), Value::Str("deslop".to_string()));
-    m.insert("version".to_string(), Value::Str("0.1.0".to_string()));
+fn common_manifest_fields() -> Map<String, Value> {
+    let mut m = Map::new();
+    m.insert("name".to_string(), json!("deslop"));
+    m.insert("version".to_string(), json!("0.1.0"));
     m.insert(
         "description".to_string(),
-        Value::Str(
-            "Lean static checks, verification receipts, and engineering workflows for Rust, Go, and TypeScript."
-                .to_string(),
-        ),
+        json!("Lean static checks, verification receipts, and engineering workflows for Rust, Go, and TypeScript."),
     );
-    m.insert("license".to_string(), Value::Str("MIT".to_string()));
+    m.insert("license".to_string(), json!("MIT"));
     m.insert(
         "keywords".to_string(),
-        Value::Array(
-            ["deslop", "rust", "go", "typescript", "verification"]
-                .into_iter()
-                .map(|k| Value::Str(k.to_string()))
-                .collect(),
-        ),
+        json!(["deslop", "rust", "go", "typescript", "verification"]),
     );
     m
 }

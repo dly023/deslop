@@ -12,6 +12,7 @@ core-io.workspace = true
 core-ratchet.workspace = true
 core-scanner.workspace = true
 core-runner.workspace = true
+rayon.workspace = true
 
 [lints]
 workspace = true

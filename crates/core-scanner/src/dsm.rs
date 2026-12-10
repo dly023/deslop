@@ -3,9 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use core_contract::json::{Value, int_from_usize};
+use core_io::normalize_rel_path;
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 /// Metadata for a single workspace crate extracted from its `Cargo.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,90 +112,135 @@ impl DsmReport {
     /// Serializes this DSM report into a typed JSON object.
     #[must_use]
     pub fn to_json_value(&self) -> Value {
-        let mut root = BTreeMap::new();
-        root.insert(
-            "order".to_string(),
-            Value::Array(
-                self.order
-                    .iter()
-                    .map(|s| Value::Str(s.to_string()))
-                    .collect(),
-            ),
-        );
-        root.insert(
-            "matrix".to_string(),
-            Value::Array(
-                self.matrix
-                    .iter()
-                    .map(|row| Value::Array(row.iter().copied().map(Value::Bool).collect()))
-                    .collect(),
-            ),
-        );
-        root.insert(
-            "upper_violations".to_string(),
-            Value::Array(
-                self.upper_violations
-                    .iter()
-                    .map(|(from, to)| {
-                        let mut edge = BTreeMap::new();
-                        edge.insert("from".to_string(), Value::Str(from.to_string()));
-                        edge.insert("to".to_string(), Value::Str(to.to_string()));
-                        Value::Object(edge)
-                    })
-                    .collect(),
-            ),
-        );
-        root.insert(
-            "metrics".to_string(),
-            Value::Array(
-                self.metrics
-                    .iter()
-                    .map(|m| {
-                        let mut item = BTreeMap::new();
-                        item.insert("name".to_string(), Value::Str(m.name.to_string()));
-                        item.insert("fan_in".to_string(), int_from_usize(m.fan_in));
-                        item.insert("fan_out".to_string(), int_from_usize(m.fan_out));
-                        item.insert(
-                            "instability_milli".to_string(),
-                            Value::Int(i64::from(m.instability_milli)),
-                        );
-                        Value::Object(item)
-                    })
-                    .collect(),
-            ),
-        );
-        Value::Object(root)
+        let violations: Vec<Value> = self
+            .upper_violations
+            .iter()
+            .map(|(from, to)| json!({ "from": from, "to": to }))
+            .collect();
+        let metrics: Vec<Value> = self
+            .metrics
+            .iter()
+            .map(|m| {
+                json!({
+                    "name": m.name,
+                    "fan_in": m.fan_in,
+                    "fan_out": m.fan_out,
+                    "instability_milli": m.instability_milli,
+                })
+            })
+            .collect();
+        json!({
+            "order": self.order,
+            "matrix": self.matrix,
+            "upper_violations": violations,
+            "metrics": metrics,
+        })
     }
 }
 
-/// Loads all crates under `<root>/crates/*/Cargo.toml` into a `WorkspaceGraph`.
+/// Discovers Cargo workspace member directories (honoring `[workspace].members` and `exclude`,
+/// falling back to `crates/*` when no root workspace table is declared).
+#[must_use]
+pub fn workspace_member_dirs(root: &Path) -> Vec<PathBuf> {
+    let root_manifest = root.join("Cargo.toml");
+    if let Ok(raw) = fs::read_to_string(&root_manifest)
+        && let Ok(parsed) = toml::from_str::<RootWorkspaceDoc>(&raw)
+        && let Some(ws) = parsed.workspace
+        && !ws.members.is_empty()
+    {
+        let mut excluded = BTreeSet::new();
+        for pat in &ws.exclude {
+            for p in expand_member_pattern(root, pat) {
+                excluded.insert(p);
+            }
+        }
+        let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
+        for pat in &ws.members {
+            for dir in expand_member_pattern(root, pat) {
+                if !excluded.contains(&dir)
+                    && dir.join("Cargo.toml").is_file()
+                    && seen.insert(dir.clone())
+                {
+                    out.push(dir);
+                }
+            }
+        }
+        out.sort();
+        return out;
+    }
+
+    let crates_dir = root.join("crates");
+    let mut dirs = Vec::new();
+    if let Ok(entries) = fs::read_dir(&crates_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.join("Cargo.toml").is_file() {
+                dirs.push(p);
+            }
+        }
+    }
+    dirs.sort();
+    dirs
+}
+
+fn expand_member_pattern(root: &Path, pattern: &str) -> Vec<PathBuf> {
+    let clean = pattern.trim().trim_end_matches('/');
+    if clean.is_empty() {
+        return Vec::new();
+    }
+    if let Some(prefix) = clean.strip_suffix("/*") {
+        let base = if prefix.is_empty() {
+            root.to_path_buf()
+        } else {
+            root.join(prefix)
+        };
+        let mut dirs = Vec::new();
+        if let Ok(entries) = fs::read_dir(base) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    dirs.push(p);
+                }
+            }
+        }
+        return dirs;
+    }
+    if clean == "*" {
+        return expand_member_pattern(root, "/*");
+    }
+    vec![root.join(clean)]
+}
+
+/// Loads all workspace crates (via `[workspace].members` or `crates/*/Cargo.toml`) into a `WorkspaceGraph`.
 #[must_use]
 pub fn load_workspace_graph(root: &Path) -> WorkspaceGraph {
-    let crates_dir = root.join("crates");
     let mut graph = BTreeMap::new();
-    let Ok(entries) = fs::read_dir(&crates_dir) else {
-        return graph;
-    };
-
-    for entry in entries.flatten() {
-        let dir = entry.path();
+    for dir in workspace_member_dirs(root) {
         let cargo_toml = dir.join("Cargo.toml");
-        if !cargo_toml.is_file() {
-            continue;
-        }
         let Ok(raw) = fs::read_to_string(&cargo_toml) else {
             continue;
         };
-        let Some(pkg_name) = parse_package_name(&raw) else {
+        let Ok(parsed) = toml::from_str::<CrateManifestDoc>(&raw) else {
             continue;
         };
-        let rel = format!(
-            "crates/{}/Cargo.toml",
-            dir.file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or(&pkg_name)
+        let Some(pkg_name) = parsed.package.and_then(|p| p.name) else {
+            continue;
+        };
+        let rel = normalize_rel_path(root, &cargo_toml).unwrap_or_else(|| {
+            format!(
+                "crates/{}/Cargo.toml",
+                dir.file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&pkg_name)
+            )
+        });
+        let deps = extract_dep_lines(
+            &raw,
+            parsed.dependencies,
+            parsed.dev_dependencies,
+            parsed.build_dependencies,
         );
-        let deps = parse_workspace_dep_names(&raw);
         graph.insert(
             pkg_name,
             CrateNode {
@@ -203,6 +250,65 @@ pub fn load_workspace_graph(root: &Path) -> WorkspaceGraph {
         );
     }
     graph
+}
+
+#[derive(Deserialize)]
+struct RootWorkspaceDoc {
+    workspace: Option<WorkspaceSection>,
+}
+
+#[derive(Deserialize)]
+struct WorkspaceSection {
+    #[serde(default)]
+    members: Vec<String>,
+    #[serde(default)]
+    exclude: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct CrateManifestDoc {
+    package: Option<PackageNameDoc>,
+    #[serde(default)]
+    dependencies: BTreeMap<String, toml::Value>,
+    #[serde(rename = "dev-dependencies", default)]
+    dev_dependencies: BTreeMap<String, toml::Value>,
+    #[serde(rename = "build-dependencies", default)]
+    build_dependencies: BTreeMap<String, toml::Value>,
+}
+
+#[derive(Deserialize)]
+struct PackageNameDoc {
+    name: Option<String>,
+}
+
+fn extract_dep_lines(
+    raw: &str,
+    deps: BTreeMap<String, toml::Value>,
+    dev_deps: BTreeMap<String, toml::Value>,
+    build_deps: BTreeMap<String, toml::Value>,
+) -> Vec<(String, usize)> {
+    let lines: Vec<&str> = raw.lines().collect();
+    let mut out = Vec::new();
+    for table in [deps, dev_deps, build_deps] {
+        for dep_name in table.into_keys() {
+            let line_no = find_dep_line(&lines, &dep_name);
+            out.push((dep_name, line_no));
+        }
+    }
+    out
+}
+
+fn find_dep_line(lines: &[&str], dep_name: &str) -> usize {
+    for (idx, raw_line) in lines.iter().enumerate() {
+        let clean = raw_line.split('#').next().unwrap_or("").trim();
+        if let Some(rest) = clean.strip_prefix(dep_name) {
+            let after = rest.trim_start();
+            if after.starts_with('=') || after.starts_with('.') {
+                return idx + 1;
+            }
+        }
+    }
+    1
 }
 
 /// Builds a DSM matrix and coupling report from `graph` using `crate_order` or topological sorting.
@@ -358,51 +464,4 @@ fn compute_order(
         order.push(name.to_string());
     }
     order
-}
-
-fn parse_package_name(cargo_toml: &str) -> Option<String> {
-    let mut in_pkg = false;
-    for raw_line in cargo_toml.lines() {
-        let line = raw_line.split('#').next().unwrap_or("").trim();
-        if line.starts_with('[') {
-            in_pkg = line == "[package]";
-            continue;
-        }
-        if in_pkg
-            && let Some((k, v)) = line.split_once('=')
-            && k.trim() == "name"
-        {
-            return Some(v.trim().trim_matches('"').trim_matches('\'').to_string());
-        }
-    }
-    None
-}
-
-fn parse_workspace_dep_names(cargo_toml: &str) -> Vec<(String, usize)> {
-    let mut deps = Vec::new();
-    let mut in_deps = false;
-    for (idx, raw_line) in cargo_toml.lines().enumerate() {
-        let line = raw_line.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
-        }
-        if line.starts_with('[') && line.ends_with(']') {
-            let section = &line[1..line.len() - 1];
-            in_deps = matches!(
-                section,
-                "dependencies" | "dev-dependencies" | "build-dependencies"
-            );
-            continue;
-        }
-        if !in_deps {
-            continue;
-        }
-        if let Some((lhs, _)) = line.split_once('=') {
-            let clean = lhs.trim().trim_end_matches(".workspace").trim();
-            if !clean.is_empty() {
-                deps.push((clean.to_string(), idx + 1));
-            }
-        }
-    }
-    deps
 }

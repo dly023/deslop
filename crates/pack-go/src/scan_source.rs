@@ -2,6 +2,7 @@
 
 use core_contract::types::{FileScope, Finding, Lang, Layer, Severity};
 use core_scanner::walker::{ScannedFile, read_file_text};
+use rayon::prelude::*;
 
 use crate::rules_catalog::GO_RULES;
 use crate::strip::{GoStrippedLine, has_go_word, strip_go_file};
@@ -15,32 +16,13 @@ pub fn scan_go_sources(files: &[ScannedFile]) -> Vec<Finding> {
         .collect();
 
     if go_files.len() >= 8 {
-        let workers = std::thread::available_parallelism()
-            .map(std::num::NonZeroUsize::get)
-            .unwrap_or(4)
-            .min(go_files.len());
-        let chunk_size = go_files.len().div_ceil(workers);
-        let mut all = Vec::new();
-        std::thread::scope(|scope| {
-            let handles: Vec<_> = go_files
-                .chunks(chunk_size)
-                .map(|chunk| {
-                    scope.spawn(move || {
-                        let mut local = Vec::new();
-                        for file in chunk {
-                            local.extend(scan_single_go_file(file));
-                        }
-                        local
-                    })
-                })
-                .collect();
-            for h in handles {
-                if let Ok(mut items) = h.join() {
-                    all.append(&mut items);
-                }
-            }
-        });
-        return all;
+        return go_files
+            .par_iter()
+            .map(|file| scan_single_go_file(file))
+            .collect::<Vec<Vec<Finding>>>()
+            .into_iter()
+            .flatten()
+            .collect();
     }
 
     let mut out = Vec::new();

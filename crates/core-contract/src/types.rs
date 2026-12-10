@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 /// Lifecycle phase in which a check or gate runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Phase {
@@ -141,7 +143,8 @@ impl FileScope {
 }
 
 /// Execution outcome of a single step or overall verification gate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Status {
     /// All checks completed cleanly with zero blocking issues.
     Pass,
@@ -230,22 +233,25 @@ pub struct Finding {
 }
 
 /// Recorded project-level waiver stored in `.deslop/waivers.json`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Waiver {
     /// Exact rule identifier being waived.
     pub rule: String,
     /// Substantive technical justification.
     pub reason: String,
     /// Optional workspace-relative file path limiting waiver scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     /// UTC ISO-8601 timestamp when recorded.
     pub added_at: String,
     /// Optional `YYYY-MM-DD` expiration date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_on: Option<String>,
 }
 
 /// Aggregate test counts captured during a build gate test step.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TestCounts {
     /// Total tests executed and passed across unit, integration, and doc suites.
     pub passed: usize,
@@ -299,7 +305,8 @@ pub struct StepResult {
 }
 
 /// Aggregate counters from `deslop check`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AuditSummary {
     /// Total source and manifest files inspected.
     pub files_scanned: usize,
@@ -318,7 +325,8 @@ pub struct AuditSummary {
 }
 
 /// Codebase assumptions recorded into a verification receipt so reviewers spot hidden escape hatches.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CodeAssumptions {
     /// Active waivers suppressing findings.
     pub waived_count: usize,
@@ -336,40 +344,55 @@ pub struct CodeAssumptions {
     pub project_waivers: Vec<String>,
 }
 
+fn default_schema_version() -> u32 {
+    1
+}
+
 /// Tamper-evident record of a `deslop gate` run.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VerificationReceipt {
     /// Receipt format version (`1`).
+    #[serde(default = "default_schema_version")]
     pub schema_version: u32,
     /// UTC ISO-8601 timestamp when generated.
     pub generated_at: String,
     /// Git commit SHA at `HEAD`, if inside a git repository.
+    #[serde(default)]
     pub git_head: Option<String>,
     /// True if tracked or untracked changes existed when the gate ran.
+    #[serde(default)]
     pub git_dirty: bool,
     /// Versions of compilers/tools invoked.
+    #[serde(default)]
     pub toolchain_versions: BTreeMap<String, String>,
     /// FNV-1a-64 hashes of lockfiles (`Cargo.lock`, `go.sum`, etc.).
+    #[serde(default)]
     pub lockfile_hashes: BTreeMap<String, String>,
     /// Overall gate status.
     pub status: Status,
     /// True if verification was weakened (skipped steps, missing tools, waivers, dirty tree, unverified unsafe).
     pub tainted: bool,
     /// Plain-language reasons explaining why `tainted` is true.
+    #[serde(default)]
     pub taint_reasons: Vec<String>,
     /// Steps that passed cleanly.
+    #[serde(default)]
     pub verified_steps: Vec<String>,
     /// Steps that failed.
+    #[serde(default)]
     pub failed_steps: Vec<String>,
     /// Steps degraded due to missing optional external tools.
+    #[serde(default)]
     pub degraded_steps: Vec<String>,
     /// Steps explicitly skipped via `--skip`.
+    #[serde(default)]
     pub skipped_steps: Vec<String>,
     /// Recorded waivers and safety escape hatches.
     pub assumptions: CodeAssumptions,
     /// Static audit metrics from the run.
     pub audit: AuditSummary,
     /// Aggregated executed and ignored test counts from test steps.
+    #[serde(default)]
     pub tests: TestCounts,
 }
 

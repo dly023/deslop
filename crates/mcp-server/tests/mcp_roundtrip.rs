@@ -4,13 +4,13 @@ use std::fs;
 use std::io::Cursor;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use core_contract::json::{Value, parse_json};
 use core_runner::pack::LanguagePack;
 use mcp_server::{handle_jsonrpc_line, run_server};
 use pack_go::GoPack;
 use pack_rust::RustPack;
 use pack_ts::TypeScriptPack;
 use pack_wire::WirePack;
+use serde_json::Value;
 
 static MCP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -25,7 +25,7 @@ fn mcp_initialize_tools_list_check_review_and_unknown_method() {
     let rpc = |line: &str| handle_jsonrpc_line(line, &packs, helps);
 
     let init_raw = rpc(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#).unwrap();
-    let init_val = parse_json(&init_raw).unwrap();
+    let init_val: Value = serde_json::from_str(&init_raw).unwrap();
     assert_eq!(
         init_val
             .as_object()
@@ -40,7 +40,7 @@ fn mcp_initialize_tools_list_check_review_and_unknown_method() {
     assert!(rpc(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
 
     let list_raw = rpc(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).unwrap();
-    let list_val = parse_json(&list_raw).unwrap();
+    let list_val: Value = serde_json::from_str(&list_raw).unwrap();
     let tools = list_val
         .as_object()
         .unwrap()
@@ -67,7 +67,7 @@ fn mcp_initialize_tools_list_check_review_and_unknown_method() {
     assert!(init_2025.contains("2025-06-18"));
 
     let prompts_raw = rpc(r#"{"jsonrpc":"2.0","id":11,"method":"prompts/list"}"#).unwrap();
-    let prompts_val = parse_json(&prompts_raw).unwrap();
+    let prompts_val: Value = serde_json::from_str(&prompts_raw).unwrap();
     let prompts = prompts_val
         .as_object()
         .unwrap()
@@ -101,7 +101,7 @@ fn mcp_initialize_tools_list_check_review_and_unknown_method() {
         dir.display()
     );
     let bad_raw = rpc(&call_bad).unwrap();
-    let bad_val = parse_json(&bad_raw).unwrap();
+    let bad_val: Value = serde_json::from_str(&bad_raw).unwrap();
     let bad_res = bad_val
         .as_object()
         .unwrap()
@@ -116,7 +116,7 @@ fn mcp_initialize_tools_list_check_review_and_unknown_method() {
     )
     .unwrap();
     let good_raw = rpc(&call_bad).unwrap();
-    let good_val = parse_json(&good_raw).unwrap();
+    let good_val: Value = serde_json::from_str(&good_raw).unwrap();
     let good_res = good_val
         .as_object()
         .unwrap()
@@ -140,7 +140,7 @@ fn mcp_initialize_tools_list_check_review_and_unknown_method() {
         dir.display()
     ))
     .unwrap();
-    let bad_lang_val = parse_json(&bad_lang).unwrap();
+    let bad_lang_val: Value = serde_json::from_str(&bad_lang).unwrap();
     let bad_lang_res = bad_lang_val
         .as_object()
         .unwrap()
@@ -157,7 +157,7 @@ fn mcp_initialize_tools_list_check_review_and_unknown_method() {
         dir.display()
     ))
     .unwrap();
-    let half_diff_val = parse_json(&half_diff).unwrap();
+    let half_diff_val: Value = serde_json::from_str(&half_diff).unwrap();
     let half_diff_res = half_diff_val
         .as_object()
         .unwrap()
@@ -250,6 +250,39 @@ fn mcp_run_server_rejects_oversize_frame_and_recovers_for_next_request() {
     assert_eq!(lines.len(), 2, "expected 2 response lines, got: {lines:?}");
     assert!(lines[0].contains("-32600"), "got: {}", lines[0]);
     assert!(lines[0].contains("4 MiB"), "got: {}", lines[0]);
-    let ok = parse_json(lines[1]).unwrap();
+    let ok: Value = serde_json::from_str(lines[1]).unwrap();
     assert!(ok.as_object().unwrap().contains_key("result"));
+}
+
+#[test]
+fn mcp_roundtrip_decodes_utf16_surrogate_pairs_in_json() {
+    let helps = &[("root", "usage help text")];
+    let rust = RustPack;
+    let go = GoPack;
+    let ts = TypeScriptPack;
+    let wire = WirePack;
+    let packs: [&dyn LanguagePack; 4] = [&rust, &go, &ts, &wire];
+
+    let reply = handle_jsonrpc_line(
+        r#"{"jsonrpc":"2.0","id":21,"method":"prompts/get","params":{"name":"rust_metacognition","arguments":{"target":"\uD83D\uDE00"}}}"#,
+        &packs,
+        helps,
+    )
+    .unwrap();
+    assert!(reply.contains("😀"), "expected decoded emoji in: {reply}");
+}
+
+#[test]
+fn mcp_roundtrip_rejects_excessive_json_nesting() {
+    let helps = &[("root", "usage help text")];
+    let rust = RustPack;
+    let go = GoPack;
+    let ts = TypeScriptPack;
+    let wire = WirePack;
+    let packs: [&dyn LanguagePack; 4] = [&rust, &go, &ts, &wire];
+
+    let mut deep = "[".repeat(200);
+    deep.push_str(&"]".repeat(200));
+    let reply = handle_jsonrpc_line(&deep, &packs, helps).unwrap();
+    assert!(reply.contains("-32700"), "expected parse error in: {reply}");
 }

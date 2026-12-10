@@ -12,6 +12,7 @@ core-io.workspace = true
 core-ratchet.workspace = true
 core-receipt.workspace = true
 core-scanner.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

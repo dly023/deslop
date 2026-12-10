@@ -1,12 +1,10 @@
 //! MCP tool catalog (`tools/list`) and handlers (`tools/call`) delegating directly to core crates.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use ai_harness::review_packet::build_copy_review_packet;
 use ai_harness::sync::{SyncMode, sync_harnesses};
-use core_contract::json::{JsonStyle, Value, int_from_usize, parse_json, to_json_string};
 use core_contract::types::{Lang, OutputFormat, Phase, Status};
 use core_receipt::builder::{receipt_from_json, receipt_to_json};
 use core_receipt::diff::{diff_receipts, diff_to_json};
@@ -18,6 +16,7 @@ use core_runner::runner::{CheckOptions, GateOptions, ScanScope, run_check, run_d
 use core_runner::selftest::{SelftestKeepMode, run_selftest};
 use pack_rust::crate_context::{build_crate_context, inspect_crate_surface, write_crate_context};
 use pack_rust::deps::analyze_cargo_lock;
+use serde_json::{Map, Value, json};
 
 const DEFAULT_MAX_FINDINGS: usize = 50;
 
@@ -36,7 +35,7 @@ pub struct ToolCallResult {
 #[must_use]
 pub fn execute_tool(
     name: &str,
-    args: Option<&BTreeMap<String, Value>>,
+    args: Option<&Map<String, Value>>,
     packs: &[&dyn LanguagePack],
     cli_helps: &[(&str, &str)],
 ) -> ToolCallResult {
@@ -81,7 +80,7 @@ fn run_doctor_tool(root: &Path, packs: &[&dyn LanguagePack]) -> ToolCallResult {
 
 fn run_check_tool(
     root: &Path,
-    args: Option<&BTreeMap<String, Value>>,
+    args: Option<&Map<String, Value>>,
     packs: &[&dyn LanguagePack],
 ) -> ToolCallResult {
     let changed = bool_arg(args, "changed");
@@ -89,10 +88,8 @@ fn run_check_tool(
     let summary_only = bool_arg(args, "summary_only");
     let max_findings = args
         .and_then(|m| m.get("max_findings"))
-        .and_then(|v| match v {
-            Value::Int(n) if *n >= 0 => usize::try_from(*n).ok(),
-            _ => None,
-        })
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
         .unwrap_or(DEFAULT_MAX_FINDINGS);
 
     let lang = match parse_opt_lang(args) {
@@ -143,47 +140,33 @@ fn run_check_tool(
             let finding_vals: Vec<Value> = shown_slice
                 .iter()
                 .map(|f| {
-                    let mut m = BTreeMap::new();
-                    m.insert("rule_id".to_string(), Value::Str(f.rule_id.clone()));
-                    m.insert(
-                        "severity".to_string(),
-                        Value::Str(f.severity.as_str().to_string()),
-                    );
-                    m.insert("file".to_string(), Value::Str(f.file.clone()));
-                    m.insert("line".to_string(), int_from_usize(f.line));
-                    m.insert("what".to_string(), Value::Str(f.what.clone()));
-                    m.insert("fix".to_string(), Value::Str(f.fix.clone()));
-                    Value::Object(m)
+                    json!({
+                        "rule_id": f.rule_id,
+                        "severity": f.severity.as_str(),
+                        "file": f.file,
+                        "line": f.line,
+                        "what": f.what,
+                        "fix": f.fix,
+                    })
                 })
                 .collect();
 
-            let mut structured = BTreeMap::new();
-            structured.insert(
-                "files_scanned".to_string(),
-                int_from_usize(rep.summary.files_scanned),
-            );
-            structured.insert("errors".to_string(), int_from_usize(rep.summary.errors));
-            structured.insert("warnings".to_string(), int_from_usize(rep.summary.warnings));
-            structured.insert(
-                "waived_count".to_string(),
-                int_from_usize(rep.summary.waived_count),
-            );
-            structured.insert(
-                "score".to_string(),
-                Value::Int(i64::from(rep.summary.score)),
-            );
-            structured.insert("total_findings".to_string(), int_from_usize(total_findings));
-            structured.insert(
-                "shown_findings".to_string(),
-                int_from_usize(shown_slice.len()),
-            );
-            structured.insert("truncated".to_string(), Value::Bool(truncated));
-            structured.insert("findings".to_string(), Value::Array(finding_vals));
+            let structured = json!({
+                "files_scanned": rep.summary.files_scanned,
+                "errors": rep.summary.errors,
+                "warnings": rep.summary.warnings,
+                "waived_count": rep.summary.waived_count,
+                "score": rep.summary.score,
+                "total_findings": total_findings,
+                "shown_findings": shown_slice.len(),
+                "truncated": truncated,
+                "findings": finding_vals,
+            });
 
             ToolCallResult {
                 text,
                 is_error: failed,
-                structured: Some(Value::Object(structured)),
+                structured: Some(structured),
             }
         }
         Err(err) => err_result(format!("Check failed: {err}")),
@@ -192,7 +175,7 @@ fn run_check_tool(
 
 fn run_gate_tool(
     root: &Path,
-    args: Option<&BTreeMap<String, Value>>,
+    args: Option<&Map<String, Value>>,
     packs: &[&dyn LanguagePack],
 ) -> ToolCallResult {
     let phase = match str_arg(args, "phase") {
@@ -221,21 +204,24 @@ fn run_gate_tool(
             let failed = rep.receipt.status == Status::Fail
                 || (strict && rep.receipt.status == Status::Degraded)
                 || (strict && rep.receipt.audit.warnings > 0);
-            let receipt_json = receipt_to_json(&rep.receipt);
+            let receipt_json = match receipt_to_json(&rep.receipt) {
+                Ok(s) => s,
+                Err(err) => return err_result(format!("Gate failed: {err}")),
+            };
             let mut body = render_gate_human(&rep.steps, &rep.receipt);
             body.push_str("\n---\n");
             body.push_str(&receipt_json);
             ToolCallResult {
                 text: body,
                 is_error: failed,
-                structured: parse_json(&receipt_json).ok(),
+                structured: serde_json::from_str(&receipt_json).ok(),
             }
         }
         Err(err) => err_result(format!("Gate failed: {err}")),
     }
 }
 
-fn run_inspect_tool(root: &Path, args: Option<&BTreeMap<String, Value>>) -> ToolCallResult {
+fn run_inspect_tool(root: &Path, args: Option<&Map<String, Value>>) -> ToolCallResult {
     let base = str_arg(args, "base");
     let head = str_arg(args, "head");
     match (base, head) {
@@ -260,10 +246,10 @@ fn run_inspect_tool(root: &Path, args: Option<&BTreeMap<String, Value>>) -> Tool
                 (Ok(br), Ok(hr)) => {
                     let d = diff_receipts(&br, &hr);
                     let dj = diff_to_json(&d);
-                    let mut structured = BTreeMap::new();
-                    structured.insert("mode".to_string(), Value::Str("diff".to_string()));
-                    structured.insert("regressed".to_string(), Value::Bool(d.regressed));
-                    if let Ok(parsed) = parse_json(&dj) {
+                    let mut structured = Map::new();
+                    structured.insert("mode".to_string(), json!("diff"));
+                    structured.insert("regressed".to_string(), json!(d.regressed));
+                    if let Ok(parsed) = serde_json::from_str::<Value>(&dj) {
                         structured.insert("diff".to_string(), parsed);
                     }
                     ToolCallResult {
@@ -289,9 +275,9 @@ fn run_inspect_tool(root: &Path, args: Option<&BTreeMap<String, Value>>) -> Tool
                     .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
             }) {
                 Ok((rec, raw)) => {
-                    let mut structured = BTreeMap::new();
-                    structured.insert("mode".to_string(), Value::Str("single".to_string()));
-                    if let Ok(parsed) = parse_json(&raw) {
+                    let mut structured = Map::new();
+                    structured.insert("mode".to_string(), json!("single"));
+                    if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
                         structured.insert("receipt".to_string(), parsed);
                     }
                     ToolCallResult {
@@ -313,7 +299,7 @@ fn run_deps_tool(root: &Path) -> ToolCallResult {
         Ok(rep) => {
             let val = rep.into_json_value();
             ToolCallResult {
-                text: to_json_string(&val, JsonStyle::Pretty),
+                text: format!("{val:#}\n"),
                 is_error: false,
                 structured: Some(val),
             }
@@ -322,7 +308,7 @@ fn run_deps_tool(root: &Path) -> ToolCallResult {
     }
 }
 
-fn run_ai_sync_tool(root: &Path, args: Option<&BTreeMap<String, Value>>) -> ToolCallResult {
+fn run_ai_sync_tool(root: &Path, args: Option<&Map<String, Value>>) -> ToolCallResult {
     let mode = if bool_arg(args, "check") {
         SyncMode::Check
     } else {
@@ -363,17 +349,15 @@ fn run_review_copy_tool(packs: &[&dyn LanguagePack], cli_helps: &[(&str, &str)])
         rule_sets.push(pack.rules());
     }
     let packet = build_copy_review_packet(cli_helps, &rule_sets);
-    let mut m = BTreeMap::new();
-    m.insert("packet_markdown".to_string(), Value::Str(packet.clone()));
     ToolCallResult {
-        text: packet,
+        text: packet.clone(),
         is_error: false,
-        structured: Some(Value::Object(m)),
+        structured: Some(json!({ "packet_markdown": packet })),
     }
 }
 
 fn run_selftest_tool(
-    args: Option<&BTreeMap<String, Value>>,
+    args: Option<&Map<String, Value>>,
     packs: &[&dyn LanguagePack],
 ) -> ToolCallResult {
     let keep = if bool_arg(args, "keep") {
@@ -389,7 +373,7 @@ fn run_selftest_tool(
     }
 }
 
-fn run_crate_context_tool(root: &Path, args: Option<&BTreeMap<String, Value>>) -> ToolCallResult {
+fn run_crate_context_tool(root: &Path, args: Option<&Map<String, Value>>) -> ToolCallResult {
     if let Some(crate_name) = str_arg(args, "crate_name") {
         return match inspect_crate_surface(root, crate_name) {
             Ok(api) => ToolCallResult {
@@ -419,12 +403,12 @@ fn run_crate_context_tool(root: &Path, args: Option<&BTreeMap<String, Value>>) -
     }
 }
 
-fn bool_arg(args: Option<&BTreeMap<String, Value>>, key: &str) -> bool {
+fn bool_arg(args: Option<&Map<String, Value>>, key: &str) -> bool {
     args.and_then(|m| m.get(key))
         .is_some_and(|v| matches!(v, Value::Bool(true)))
 }
 
-fn str_arg<'a>(args: Option<&'a BTreeMap<String, Value>>, key: &str) -> Option<&'a str> {
+fn str_arg<'a>(args: Option<&'a Map<String, Value>>, key: &str) -> Option<&'a str> {
     args.and_then(|m| m.get(key))
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty())
@@ -438,7 +422,7 @@ fn err_result(msg: String) -> ToolCallResult {
     }
 }
 
-fn parse_opt_lang(args: Option<&BTreeMap<String, Value>>) -> Result<Option<Lang>, String> {
+fn parse_opt_lang(args: Option<&Map<String, Value>>) -> Result<Option<Lang>, String> {
     let Some(raw) = str_arg(args, "lang") else {
         return Ok(None);
     };

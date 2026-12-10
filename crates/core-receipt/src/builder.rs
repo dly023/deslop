@@ -43,82 +43,10 @@ pub struct ReceiptInput {
 /// Constructs a `VerificationReceipt`, marking `tainted = true` whenever verification
 /// was skipped, degraded by missing tools, waived, expired, dirty, or contains unverified `unsafe`.
 #[must_use]
-pub fn build_receipt(input: ReceiptInput) -> VerificationReceipt {
-    let mut verified_steps = Vec::new();
-    let mut failed_steps = Vec::new();
-    let mut degraded_steps = Vec::new();
-    let mut tests = TestCounts::default();
-
-    for step in input.steps {
-        if let Some(tc) = step.test_counts {
-            tests.passed = tests.passed.saturating_add(tc.passed);
-            tests.ignored = tests.ignored.saturating_add(tc.ignored);
-        }
-        match step.status {
-            Status::Pass => verified_steps.push(step.name),
-            Status::Fail => failed_steps.push(step.name),
-            Status::Degraded => degraded_steps.push(step.name),
-        }
-    }
-
-    let status = if !failed_steps.is_empty() {
-        Status::Fail
-    } else if !degraded_steps.is_empty() {
-        Status::Degraded
-    } else {
-        Status::Pass
-    };
-
-    let mut taint_reasons = Vec::new();
-    if !input.skipped_steps.is_empty() {
-        taint_reasons.push(format!(
-            "Skipped required or optional checks ({}). Re-run `deslop gate` without `--skip` before merging.",
-            input.skipped_steps.join(", ")
-        ));
-    }
-    if !degraded_steps.is_empty() {
-        taint_reasons.push(format!(
-            "Missing optional verification tools caused degraded steps ({}). Install the missing tools shown by `deslop doctor` so checks actually run.",
-            degraded_steps.join(", ")
-        ));
-    }
-    if input.assumptions.waived_count > 0 {
-        taint_reasons.push(format!(
-            "{} active rule waiver(s) suppress static checks. Review .deslop/waivers.json or inline `deslop:allow` comments.",
-            input.assumptions.waived_count
-        ));
-    }
-    if input.assumptions.expired_waivers > 0 {
-        taint_reasons.push(format!(
-            "{} rule waiver(s) have expired past their deadline. Fix the underlying finding and delete the entry from .deslop/waivers.json (or update expires_on / re-run `deslop waive`).",
-            input.assumptions.expired_waivers
-        ));
-    }
-    if input.git_dirty == GitDirtyState::Dirty {
-        taint_reasons.push(
-            "Working tree has uncommitted edits — commit your changes and re-run `deslop gate` before relying on this receipt."
-                .to_string(),
-        );
-    }
-    if input.assumptions.unsafe_blocks > 0 {
-        taint_reasons.push(format!(
-            "{} `unsafe` block(s) in production code rely on manual safety invariants. Audit adjacent `// SAFETY:` comments or remove unnecessary low-level blocks before merging.",
-            input.assumptions.unsafe_blocks
-        ));
-    }
-    if input.assumptions.ffi_externs > 0 {
-        taint_reasons.push(format!(
-            "{} `extern` foreign-function (FFI) boundary(ies) exist outside Rust's safety guarantees. Audit adjacent `// SAFETY:` comments or minimize FFI exposure before merging.",
-            input.assumptions.ffi_externs
-        ));
-    }
-    if input.assumptions.inline_asm > 0 {
-        taint_reasons.push(format!(
-            "{} inline assembly block(s) exist outside compiler verification. Audit adjacent `// SAFETY:` invariants or replace with safe portable Rust before merging.",
-            input.assumptions.inline_asm
-        ));
-    }
-
+pub fn build_receipt(mut input: ReceiptInput) -> VerificationReceipt {
+    let outcomes = collect_step_outcomes(std::mem::take(&mut input.steps));
+    let status = derive_overall_status(&outcomes.failed_steps, &outcomes.degraded_steps);
+    let taint_reasons = collect_taint_reasons(&input, &outcomes.degraded_steps);
     let tainted = !taint_reasons.is_empty();
 
     VerificationReceipt {
@@ -131,14 +59,105 @@ pub fn build_receipt(input: ReceiptInput) -> VerificationReceipt {
         status,
         tainted,
         taint_reasons,
-        verified_steps,
-        failed_steps,
-        degraded_steps,
+        verified_steps: outcomes.verified_steps,
+        failed_steps: outcomes.failed_steps,
+        degraded_steps: outcomes.degraded_steps,
         skipped_steps: input.skipped_steps,
         assumptions: input.assumptions,
         audit: input.audit,
-        tests,
+        tests: outcomes.tests,
     }
+}
+
+struct StepOutcomes {
+    verified_steps: Vec<String>,
+    failed_steps: Vec<String>,
+    degraded_steps: Vec<String>,
+    tests: TestCounts,
+}
+
+fn collect_step_outcomes(steps: Vec<StepResult>) -> StepOutcomes {
+    let mut out = StepOutcomes {
+        verified_steps: Vec::new(),
+        failed_steps: Vec::new(),
+        degraded_steps: Vec::new(),
+        tests: TestCounts::default(),
+    };
+    for step in steps {
+        if let Some(tc) = step.test_counts {
+            out.tests.passed = out.tests.passed.saturating_add(tc.passed);
+            out.tests.ignored = out.tests.ignored.saturating_add(tc.ignored);
+        }
+        match step.status {
+            Status::Pass => out.verified_steps.push(step.name),
+            Status::Fail => out.failed_steps.push(step.name),
+            Status::Degraded => out.degraded_steps.push(step.name),
+        }
+    }
+    out
+}
+
+fn derive_overall_status(failed_steps: &[String], degraded_steps: &[String]) -> Status {
+    if !failed_steps.is_empty() {
+        Status::Fail
+    } else if !degraded_steps.is_empty() {
+        Status::Degraded
+    } else {
+        Status::Pass
+    }
+}
+
+fn collect_taint_reasons(input: &ReceiptInput, degraded_steps: &[String]) -> Vec<String> {
+    let mut reasons = Vec::new();
+    if !input.skipped_steps.is_empty() {
+        reasons.push(format!(
+            "Skipped required or optional checks ({}). Re-run `deslop gate` without `--skip` before merging.",
+            input.skipped_steps.join(", ")
+        ));
+    }
+    if !degraded_steps.is_empty() {
+        reasons.push(format!(
+            "Missing optional verification tools caused degraded steps ({}). Install the missing tools shown by `deslop doctor` so checks actually run.",
+            degraded_steps.join(", ")
+        ));
+    }
+    if input.assumptions.waived_count > 0 {
+        reasons.push(format!(
+            "{} active rule waiver(s) suppress static checks. Review .deslop/waivers.json or inline `deslop:allow` comments.",
+            input.assumptions.waived_count
+        ));
+    }
+    if input.assumptions.expired_waivers > 0 {
+        reasons.push(format!(
+            "{} rule waiver(s) have expired past their deadline. Fix the underlying finding and delete the entry from .deslop/waivers.json (or update expires_on / re-run `deslop waive`).",
+            input.assumptions.expired_waivers
+        ));
+    }
+    if input.git_dirty == GitDirtyState::Dirty {
+        reasons.push(
+            "Working tree has uncommitted edits — commit your changes and re-run `deslop gate` before relying on this receipt."
+                .to_string(),
+        );
+    }
+    if input.assumptions.unsafe_blocks > 0 {
+        reasons.push(format!(
+            "{} `unsafe` block(s) in production code rely on manual safety invariants. Audit adjacent `// SAFETY:` comments or remove unnecessary low-level blocks before merging.",
+            input.assumptions.unsafe_blocks
+        ));
+    }
+    if input.assumptions.ffi_externs > 0 {
+        reasons.push(format!(
+            "{} `extern` foreign-function (FFI) boundary(ies) exist outside Rust's safety guarantees. Audit adjacent `// SAFETY:` comments or minimize FFI exposure before merging.",
+            input.assumptions.ffi_externs
+        ));
+    }
+    if input.assumptions.inline_asm > 0 {
+        reasons.push(format!(
+            "{} inline assembly block(s) exist outside compiler verification. Audit adjacent `// SAFETY:` invariants or replace with safe portable Rust before merging.",
+            input.assumptions.inline_asm
+        ));
+    }
+    reasons
 }
 
 #[cfg(test)]
@@ -196,7 +215,7 @@ mod tests {
         assert!(!receipt.tainted);
         assert_eq!(receipt.status, Status::Pass);
         assert_eq!(receipt.tests.passed, 47);
-        let serialized = receipt_to_json(&receipt);
+        let serialized = receipt_to_json(&receipt).unwrap();
         let reparsed = receipt_from_json(&serialized).unwrap();
         assert_eq!(receipt, reparsed);
     }

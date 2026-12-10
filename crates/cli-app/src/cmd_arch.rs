@@ -3,7 +3,6 @@
 use std::path::Path;
 
 use core_contract::config::load_repo_config;
-use core_contract::json::{JsonStyle, to_json_string};
 use core_scanner::dsm::{build_dsm, load_workspace_graph};
 
 use crate::args::CliOutput;
@@ -21,7 +20,8 @@ pub(crate) fn handle_dsm(root: &Path, output: CliOutput) -> i32 {
     let rep = build_dsm(&graph, &cfg.crate_order, &cfg.layer_order);
     let clean = rep.upper_violations.is_empty();
     if output == CliOutput::Json {
-        write_out(&to_json_string(&rep.to_json_value(), JsonStyle::Pretty));
+        let val = rep.to_json_value();
+        write_out(&format!("{val:#}\n"));
     } else {
         write_out(&rep.render_human());
     }
