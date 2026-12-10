@@ -2,10 +2,10 @@
 
 use std::path::Path;
 
-use core_contract::fs_util::{probe_tool, run_command_bounded, run_command_bounded_env};
 use core_contract::types::{
     DefaultFeaturesMode, Layer, RepoConfig, RustFeatureSelection, Status, StepResult, TestCounts,
 };
+use core_io::{probe_tool, run_command_bounded, run_command_bounded_env};
 use core_runner::pack::{FailFastMode, GateContext, missing_tool_step};
 
 const STEP_TIMEOUT_MS: u64 = 180_000;

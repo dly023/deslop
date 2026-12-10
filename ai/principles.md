@@ -36,3 +36,7 @@ These principles govern every code change, architecture decision, and review in 
 ## 8. Two-Layer Architecture (Hard Core Contracts, Disposable Leaves)
 - **Layer 1 — Core data structures & module boundaries**: Slow down here; lock invariants into explicit enums/newtypes (`RustFeatureSelection`), single-source renderers, and strict one-way dependencies so illegal states are unrepresentable.
 - **Layer 2 — Business logic, commands & UI leaves**: Keep leaf modules flat, isolated, and disposable. Prefer honest local duplication over premature shared abstractions, and refactor only when blocked on the current change (*make the change easy, then make the easy change*) without touching unrelated neighbors.
+
+## 9. Dependencies by Evidence
+- Adopt external crates only when benchmarked performance, spec-compliant parsing, or correctness wins outweigh build cost—never out of habit and never as a zero-dependency dogma that produces brittle hand-rolled parsers.
+- Audit every dependency for permissive licensing and advisories (`cargo-deny`), keep heavy parsers isolated in leaf `pack-*` crates away from low fan-in cores, and keep workspace source `unsafe_code = "forbid"`.

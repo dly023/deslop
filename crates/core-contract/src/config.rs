@@ -1,4 +1,4 @@
-//! Zero-dependency parser for repository-level `deslop.toml` settings.
+//! Parser for repository-level `deslop.toml` settings.
 
 use std::fs;
 use std::path::Path;
@@ -81,6 +81,7 @@ pub(crate) fn parse_repo_config(raw: &str) -> Result<RepoConfig, String> {
                 cfg.max_prod_file_lines = n;
             }
             "layer_order" => cfg.layer_order = parse_str_array(val, start_line, key)?,
+            "crate_order" => cfg.crate_order = parse_str_array(val, start_line, key)?,
             "exclude_dirs" => cfg.exclude_dirs = parse_str_array(val, start_line, key)?,
             "disabled_rules" => cfg.disabled_rules = parse_str_array(val, start_line, key)?,
             "wire_dto_types" => cfg.wire_dto_types = parse_str_array(val, start_line, key)?,
@@ -92,7 +93,7 @@ pub(crate) fn parse_repo_config(raw: &str) -> Result<RepoConfig, String> {
             }
             other => {
                 return Err(format!(
-                    "Invalid deslop.toml at line {start_line}: unknown key `{other}`. Allowed keys: languages, max_prod_file_lines, layer_order, exclude_dirs, disabled_rules, wire_dto_types, wire_client_dirs, rust_features, rust_all_features, rust_no_default_features."
+                    "Invalid deslop.toml at line {start_line}: unknown key `{other}`. Allowed keys: languages, max_prod_file_lines, layer_order, crate_order, exclude_dirs, disabled_rules, wire_dto_types, wire_client_dirs, rust_features, rust_all_features, rust_no_default_features."
                 ));
             }
         }

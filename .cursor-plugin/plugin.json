@@ -1,6 +1,6 @@
 {
   "agents": "./agents/",
-  "description": "Zero-dependency static checks, verification receipts, and engineering workflows for Rust, Go, and TypeScript.",
+  "description": "Lean static checks, verification receipts, and engineering workflows for Rust, Go, and TypeScript.",
   "displayName": "deslop",
   "keywords": [
     "deslop",

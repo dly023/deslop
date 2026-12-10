@@ -18,12 +18,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use core_contract::fs_util::probe_tool;
 use core_contract::hash::fnv1a_64_hex;
 use core_contract::types::{CodeAssumptions, Finding, Lang, RuleSpec, StepResult};
+use core_io::probe_tool;
 use core_runner::pack::{DoctorCheck, GateContext, InitAction, LanguagePack, ScanContext};
 
-/// Zero-dependency Rust verification pack.
+/// Rust verification pack.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RustPack;
 

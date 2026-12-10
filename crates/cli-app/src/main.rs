@@ -3,6 +3,7 @@
 mod args;
 mod args_mcp;
 mod cmd_ai;
+mod cmd_arch;
 mod cmd_mcp;
 mod cmd_receipt;
 mod cmd_rust;

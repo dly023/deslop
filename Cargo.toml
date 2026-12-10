@@ -39,6 +39,7 @@ missing_panics_doc = "warn"
 
 [workspace.dependencies]
 core-contract = { path = "crates/core-contract" }
+core-io = { path = "crates/core-io" }
 core-ratchet = { path = "crates/core-ratchet" }
 core-receipt = { path = "crates/core-receipt" }
 core-scanner = { path = "crates/core-scanner" }

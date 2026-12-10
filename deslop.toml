@@ -1,5 +1,20 @@
 languages = ["rust"]
 max_prod_file_lines = 500
 layer_order = ["core", "pack", "ai", "mcp", "cli"]
+crate_order = [
+  "core-contract",
+  "core-io",
+  "core-ratchet",
+  "core-receipt",
+  "core-scanner",
+  "core-runner",
+  "pack-rust",
+  "pack-go",
+  "pack-ts",
+  "pack-wire",
+  "ai-harness",
+  "mcp-server",
+  "cli-app",
+]
 exclude_dirs = ["tests/fixtures"]
 disabled_rules = []

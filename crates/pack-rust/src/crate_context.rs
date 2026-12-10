@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use core_contract::fs_util::atomic_write;
 use core_contract::json::{Value, int_from_usize};
+use core_io::atomic_write;
 
 pub use crate::crate_guides::EcosystemGuide;
 use crate::crate_guides::match_ecosystem_guides;
@@ -395,7 +395,7 @@ fn render_markdown(
     }
     out.push_str("\n## Direct Dependencies\n");
     if direct_deps.is_empty() {
-        out.push_str("- None (zero-dependency pure std workspace)\n");
+        out.push_str("- None\n");
     } else {
         for (name, ver) in direct_deps {
             let v = ver.as_deref().unwrap_or("workspace/git/path");

@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use core_contract::fs_util::{probe_tool, run_command_bounded};
 use core_contract::json::{JsonStyle, Value, to_json_string};
+use core_io::{probe_tool, run_command_bounded};
+use core_runner::pack::LanguagePack;
 
 use crate::args_mcp::{CliOutput, McpAction, McpClientFilter, McpDryRun, McpProvider, McpScope};
 use crate::help::all_help_pages;
@@ -16,9 +17,9 @@ enum McpMutateOp {
     Uninstall,
 }
 
-pub(crate) fn handle_mcp_action(action: McpAction) -> i32 {
+pub(crate) fn handle_mcp_action(action: McpAction, packs: &[&dyn LanguagePack]) -> i32 {
     match action {
-        McpAction::Serve => match mcp_server::run_stdio_server(all_help_pages()) {
+        McpAction::Serve => match mcp_server::run_stdio_server(packs, all_help_pages()) {
             Ok(()) => 0,
             Err(err) => {
                 write_err(&format!("MCP server error: {err}\n"));

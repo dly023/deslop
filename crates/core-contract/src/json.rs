@@ -1,4 +1,4 @@
-//! Zero-dependency RFC-8259 JSON parser and deterministic sorted-key serializer.
+//! RFC-8259 JSON parser and deterministic sorted-key serializer.
 
 use std::collections::BTreeMap;
 

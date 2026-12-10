@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 ai-harness.workspace = true
 core-contract.workspace = true
+core-io.workspace = true
 core-ratchet.workspace = true
 core-receipt.workspace = true
 core-scanner.workspace = true

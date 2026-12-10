@@ -11,6 +11,7 @@ pub(crate) fn help_text(topic: Option<&str>) -> &'static str {
         Some("inspect") => HELP_INSPECT,
         Some("waive") => HELP_WAIVE,
         Some("deps") => HELP_DEPS,
+        Some("dsm") => HELP_DSM,
         Some("timings") => HELP_TIMINGS,
         Some("selftest") => HELP_SELFTEST,
         Some("ai") => HELP_AI,
@@ -31,6 +32,7 @@ pub(crate) const fn all_help_pages() -> &'static [(&'static str, &'static str)] 
         ("inspect", HELP_INSPECT),
         ("waive", HELP_WAIVE),
         ("deps", HELP_DEPS),
+        ("dsm", HELP_DSM),
         ("timings", HELP_TIMINGS),
         ("selftest", HELP_SELFTEST),
         ("ai", HELP_AI),
@@ -55,6 +57,7 @@ LIFECYCLE COMMANDS (in workflow order)
   inspect   [pre-pr]     Read a receipt or diff base vs. head receipts to block silent regressions
   waive     [exception]  Record a justified, optionally expiring rule exception in .deslop/waivers.json
   deps      [build]      Inspect Cargo.lock for duplicate versions, git sources, native TLS, and workspace features
+  dsm       [arch]       Render workspace Dependency Structure Matrix (DSM) and enforce lower-triangular `crate_order`
   timings   [build]      Analyze `cargo build --timings` HTML and highlight slow duplicate crates
   selftest  [verify]     Plant broken and clean fixtures to prove deslop rules and receipt diffs catch real defects
   ai        [harness]    Generate/check multi-agent plugin files, crate context, or copy-review packet
@@ -200,6 +203,28 @@ deslop deps — inspect Cargo.lock and workspace Cargo.toml manifests
 FLAGS
   --cwd <dir>   Target repository directory (default: current directory '.')
   --json        Emit JSON report (`total_packages`, `duplicate_crates`, `native_tls_crates`, `git_crates`, `declared_features`)
+";
+
+const HELP_DSM: &str = "\
+deslop dsm — render workspace Dependency Structure Matrix (DSM) and verify crate layering
+
+WHAT IT SHOWS
+  Prints a square crate adjacency matrix where row i depends on column j (`X` below the diagonal,
+  `.` on the diagonal). Any `X` on or above the diagonal indicates an upward or cyclic dependency.
+  Also prints per-crate coupling metrics: Ca (fan-in), Ce (fan-out), and instability I = Ce/(Ca+Ce).
+
+HOW `crate_order` WORKS
+  Set `crate_order = [\"core-contract\", ...]` in `deslop.toml` to lock an explicit topological order
+  both across layers and within each layer (`CORE_BOUNDARY_DAG` enforces it during `check` and `gate`).
+
+FLAGS
+  --cwd <dir>   Target repository directory (default: current directory '.')
+  --json        Emit JSON report (`order`, `matrix`, `upper_violations`, `metrics`)
+
+EXIT CODES
+  0  Workspace is strictly lower-triangular (0 upper-triangular violations)
+  1  Invalid flags or malformed `deslop.toml`
+  2  One or more upper-triangular DSM violations detected
 ";
 
 const HELP_TIMINGS: &str = "\

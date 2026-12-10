@@ -1,4 +1,4 @@
-//! Strict zero-dependency CLI argument parser that rejects unknown flags on every subcommand.
+//! Strict CLI argument parser that rejects unknown flags on every subcommand.
 
 use std::path::PathBuf;
 
@@ -67,6 +67,8 @@ pub(crate) enum Command {
     },
     /// Inspect `Cargo.lock` duplicate crate versions and native TLS crates (`deslop deps`).
     Deps { root: PathBuf, output: CliOutput },
+    /// Print workspace Dependency Structure Matrix and coupling metrics (`deslop dsm`).
+    Dsm { root: PathBuf, output: CliOutput },
     /// Parse `cargo build --timings` HTML and highlight slow duplicate crates (`deslop timings`).
     Timings {
         root: PathBuf,
@@ -93,7 +95,7 @@ pub(crate) enum Command {
         keep: SelftestKeepMode,
         output: CliOutput,
     },
-    /// Run or configure the zero-dependency stdio JSON-RPC 2.0 MCP server (`deslop mcp`).
+    /// Run or configure the stdio JSON-RPC 2.0 MCP server (`deslop mcp`).
     Mcp(McpAction),
 }
 
@@ -121,13 +123,18 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Command, String> {
         "gate" => parse_gate(rest),
         "inspect" => parse_inspect(rest),
         "waive" => parse_waive(rest),
-        "deps" => parse_deps(rest),
+        "deps" => {
+            parse_root_and_output(rest, "deps").map(|(root, output)| Command::Deps { root, output })
+        }
+        "dsm" => {
+            parse_root_and_output(rest, "dsm").map(|(root, output)| Command::Dsm { root, output })
+        }
         "timings" => parse_timings(rest),
         "ai" => parse_ai(rest),
         "selftest" => parse_selftest(rest),
         "mcp" => parse_mcp_args(rest).map(Command::Mcp),
         other => Err(format!(
-            "Unknown command '{other}'. Valid commands: doctor, init, check, gate, inspect, waive, deps, timings, selftest, ai, mcp. Run `deslop --help` to see usage."
+            "Unknown command '{other}'. Valid commands: doctor, init, check, gate, inspect, waive, deps, dsm, timings, selftest, ai, mcp. Run `deslop --help` to see usage."
         )),
     }
 }
@@ -369,19 +376,19 @@ fn parse_waive(args: &[String]) -> Result<Command, String> {
     })
 }
 
-fn parse_deps(args: &[String]) -> Result<Command, String> {
+fn parse_root_and_output(args: &[String], cmd: &str) -> Result<(PathBuf, CliOutput), String> {
     let mut root = PathBuf::from(".");
     let mut output = CliOutput::Human;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--cwd" => root = PathBuf::from(req_val(args, &mut i, "--cwd", "deps")?),
+            "--cwd" => root = PathBuf::from(req_val(args, &mut i, "--cwd", cmd)?),
             "--json" => output = CliOutput::Json,
-            bad => return Err(unknown_flag("deps", bad)),
+            bad => return Err(unknown_flag(cmd, bad)),
         }
         i += 1;
     }
-    Ok(Command::Deps { root, output })
+    Ok((root, output))
 }
 
 fn parse_timings(args: &[String]) -> Result<Command, String> {

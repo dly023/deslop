@@ -1,6 +1,6 @@
 # `deslop` Architecture Specification
 
-`deslop` is a zero-dependency Rust engineering harness that catches AI-generated code slop, architectural drift, security hazards, and dishonest verification before bad code enters git history.
+`deslop` is a lean, evidence-based Rust engineering harness that catches AI-generated code slop, architectural drift, security hazards, and dishonest verification before bad code enters git history.
 
 ## 1. Four Verification Layers
 
@@ -23,24 +23,30 @@
 Dependencies may only flow strictly downward across layers, never sideways between `pack-*` siblings and never upward:
 
 - **Layer 0 — Language-Agnostic Core (`core-*`)**
-  - `core-contract`: Typed schemas (`Finding`, `RuleSpec`, `Waiver`, `VerificationReceipt`, `TestCounts`, `RustFeatureSelection`, `Phase`, `Layer`, `Lang`), standard JSON (RFC 8259) parser/serializer, FNV-1a-64 hashing, UTC ISO-8601 dates, atomic writes, and bounded subprocess execution.
+  - `core-contract`: Typed schemas (`Finding`, `RuleSpec`, `Waiver`, `VerificationReceipt`, `TestCounts`, `RustFeatureSelection`, `Phase`, `Layer`, `Lang`), RFC-8259 JSON serialization, FNV-1a-64 hashing, UTC ISO-8601 dates, and `deslop.toml` configuration contracts.
+  - `core-io`: Isolated OS I/O & process boundary (symlink-safe `atomic_write`, path normalization, terminal ANSI/bidi sanitization, bounded subprocess execution with `8 MiB` pipe draining and `probe_tool`).
   - `core-ratchet`: Monotonic debt ratchets and anti-trivial-reason waiver validation with expiration and stale-waiver detection.
   - `core-receipt`: Builds tamper-evident verification receipts (`tainted: true` whenever skipped, degraded, waived, expired, unverified `unsafe`, or dirty), tracks executed/ignored `TestCounts` to catch silent test deletion or `#[ignore]` creep in `deslop inspect --diff`, and renders Human / JSON / SARIF 2.1.0 / GitHub Annotations output.
-  - `core-scanner`: Symlink-safe parallel file walker + universal `D0` rules and crate-layer dependency graph enforcement.
+  - `core-scanner`: Symlink-safe parallel file walker + universal `D0` rules, `deslop dsm` coupling/matrix diagnostics, and strict lower-triangular `crate_order` + `layer_order` dependency enforcement.
   - `core-runner`: `LanguagePack` trait, SSOT `doctor` / `selftest` report renderers, `check`/`gate`/`doctor` orchestrator, and live `deslop selftest` defect-catching verification.
 - **Layer 1 — Language & Boundary Packs (`pack-*`)**
   - `pack-rust`: Flagship 36-rule static scanner (`unwrap`, `panic!`, `Drop` panics, undocumented `unsafe`, lock-across-`.await`, blocking I/O in async, unread pipes, unbounded decompression, SQLite deferred write transactions, `#![deny(warnings)]`, `#[allow]` over `#[expect]`, `&String`/`&Vec`/`&Box` params, glob imports, poisoned lock `.into_inner()`, `mem::forget`, bare `#[ignore]`, duplicate `Cargo.lock` semver/git/feature analyzer, offline crate-context & `$CARGO_HOME/registry/src` `pub` API inspector, build timing correlator) + `RustFeatureSelection`-aligned `D1` gate + `init`/`doctor` (`rust-analyzer` & `kache`/worktree probes).
-  - `pack-go`: 9 static D0 rules + zero-dependency `.go-arch-lint.yml` v3 import-boundary enforcement + `D1` (`gofmt`, `go vet`, `go test -race`, `golangci-lint`, `go-arch-lint`, `govulncheck`) + `init`/`doctor`.
+  - `pack-go`: 9 static D0 rules + self-contained `.go-arch-lint.yml` v3 import-boundary enforcement + `D1` (`gofmt`, `go vet`, `go test -race`, `golangci-lint`, `go-arch-lint`, `govulncheck`) + `init`/`doctor`.
   - `pack-ts`: 9 static D0 rules (`any`, unjustified suppressions, empty catch, fallback secrets, console, JSON deep clone, `.sort()`, async-without-await, voided promises) + `D1` (`tsc`, `oxlint`/`biome`/`eslint`, `knip`) + `init`/`doctor`.
   - `pack-wire`: 4 cross-language contract rules (`WIRE_EXHAUSTIVE_DESTRUCTURE`, `WIRE_STRINGLY_JSON_SCRAPE`, `WIRE_RAW_RPC_CALL`, `WIRE_ORPHAN_EVENT_TOPIC`).
 - **Layer 2 — AI Cognitive Harness (`ai-harness`)**
-  - Canonical `ai/` principles (including Two-Layer Architecture), blinded eval rubric, independent `copy-clarity-reviewer` agent, 10 workflow/verification skills, copy-review packet builder, and deterministic multi-harness sync (`deslop ai sync [--check]`).
+  - Canonical `ai/` principles (including Two-Layer Architecture and Dependency Policy), blinded eval rubric, independent `copy-clarity-reviewer` agent, 10 workflow/verification skills, copy-review packet builder, and deterministic multi-harness sync (`deslop ai sync [--check]`).
 - **Layer 3 — MCP Server (`mcp-server`)**
-  - Zero-dependency MCP server over stdio JSON-RPC 2.0 (`2024-11-05` & `2025-06-18`, `outputSchema`, `annotations`, `structuredContent`, `prompts/list` + `prompts/get` across 5 prompts, and 9 read/verify `deslop_*` tools — deliberately excluding agent-issued waivers, which remain human-only CLI governance).
+  - In-process stdio JSON-RPC 2.0 MCP server with injected `&[&dyn LanguagePack]` (`2024-11-05` & `2025-06-18`, bounded `4 MiB` frames, `outputSchema`, `annotations`, `structuredContent`, `prompts/list` + `prompts/get` across 5 prompts, and 9 read/verify `deslop_*` tools — deliberately excluding agent-issued waivers, which remain human-only CLI governance).
 - **Layer 4 — CLI Entrypoint (`cli-app`, `deslop` binary)**
-  - Vertical-sliced CLI uniting all packs, `deslop selftest`, `deslop ai crate-context [--crate <name>]`, `deslop waive` (human-only), and `deslop mcp [serve|print|status|install|uninstall]`.
+  - Vertical-sliced CLI assembling the single `packs` list, `deslop dsm`, `deslop selftest`, `deslop ai crate-context [--crate <name>]`, `deslop waive` (human-only), and `deslop mcp [serve|print|status|install|uninstall]`.
 
-## 4. Two Foundational Invariants
+## 4. Dependency Policy & Lower-Triangular DSM (`crate_order`)
+
+- **Dependencies by Evidence**: External crates are welcomed when they deliver measurable speed or parsing correctness (e.g., standard parsers, gitignore-compliant walking, work-stealing parallelism, process timeouts), pass `cargo-deny` permissive-license & advisory checks, and sit at the lowest layer that actually needs them. Heavy parsers stay in leaf `pack-*` crates and never bloat `core-contract`. Workspace source keeps `unsafe_code = "forbid"`.
+- **Lower-Triangular DSM & `crate_order`**: Every crate in `deslop.toml`'s `crate_order` must depend strictly on earlier crates so the 13×13 Dependency Structure Matrix has zero upper-triangular entries (verified via `deslop dsm` and enforced in `D0` by `CORE_BOUNDARY_DAG`).
+
+## 5. Two Foundational Invariants
 
 1. **Able to fail**: Every static rule, build check, and formal property must ship with both a broken negative test proving it fails loudly on real bad code and a clean positive test proving it stays quiet on clean code.
 2. **Self-explanatory copy ("不言自明")**: Every rule specification, diagnostic (`What` / `Why` / `Fix`), CLI help page, error message, and receipt summary must tell a reader in plain language *what happened*, *why it matters*, and *the exact command or edit that fixes it*—without forcing anyone to read source code or guess next steps.

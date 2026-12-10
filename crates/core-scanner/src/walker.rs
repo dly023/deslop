@@ -6,8 +6,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use core_contract::fs_util::{normalize_rel_path, run_command_bounded};
 use core_contract::types::{FileScope, Lang, RepoConfig};
+use core_io::{normalize_rel_path, run_command_bounded};
 
 /// Discovered source or manifest file in the workspace.
 #[derive(Debug, Clone)]

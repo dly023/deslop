@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use core_contract::fs_util::atomic_write;
 use core_contract::time::{ExpiryCheck, check_expiry, now_utc_iso8601};
 use core_contract::types::{Finding, Lang, Layer, Severity, Waiver};
+use core_io::atomic_write;
 
 use crate::reason::validate_reason;
 use crate::waiver_codec::serialize_waivers;

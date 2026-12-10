@@ -1,68 +1,37 @@
 //! Strict lower-triangular crate dependency boundary verification (`CORE_BOUNDARY_DAG`).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::Path;
 
 use core_contract::types::{Finding, Lang, Layer, Severity};
 
-/// Checks `crates/*/Cargo.toml` (when present) against `layer_order` and workspace cycles.
+use crate::dsm::{WorkspaceGraph, load_workspace_graph};
+
+/// Checks `crates/*/Cargo.toml` against `layer_order`, explicit `crate_order`, and workspace cycles.
 #[must_use]
-pub fn check_workspace_dag(root: &Path, layer_order: &[String]) -> Vec<Finding> {
-    let crates_dir = root.join("crates");
-    if !crates_dir.is_dir() {
+pub fn check_workspace_dag(
+    root: &Path,
+    layer_order: &[String],
+    crate_order: &[String],
+) -> Vec<Finding> {
+    let crates = load_workspace_graph(root);
+    if crates.is_empty() {
         return Vec::new();
-    }
-
-    let Ok(entries) = fs::read_dir(&crates_dir) else {
-        return Vec::new();
-    };
-
-    let mut crates: BTreeMap<String, CrateMeta> = BTreeMap::new();
-    for entry in entries.flatten() {
-        let dir = entry.path();
-        let cargo_toml = dir.join("Cargo.toml");
-        if !cargo_toml.is_file() {
-            continue;
-        }
-        let Ok(raw) = fs::read_to_string(&cargo_toml) else {
-            continue;
-        };
-        let Some(pkg_name) = parse_package_name(&raw) else {
-            continue;
-        };
-        let rel = format!(
-            "crates/{}/Cargo.toml",
-            dir.file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or(&pkg_name)
-        );
-        let deps = parse_workspace_dep_names(&raw);
-        crates.insert(
-            pkg_name,
-            CrateMeta {
-                rel_manifest: rel,
-                deps,
-            },
-        );
     }
 
     let mut findings = Vec::new();
     if !layer_order.is_empty() {
         check_layer_ordering(&crates, layer_order, &mut findings);
     }
+    if !crate_order.is_empty() {
+        check_crate_ordering(&crates, crate_order, &mut findings);
+    }
     check_cycles(&crates, &mut findings);
     findings
 }
 
-#[derive(Debug, Clone)]
-struct CrateMeta {
-    rel_manifest: String,
-    deps: Vec<(String, usize)>,
-}
-
 fn check_layer_ordering(
-    crates: &BTreeMap<String, CrateMeta>,
+    crates: &WorkspaceGraph,
     layer_order: &[String],
     findings: &mut Vec<Finding>,
 ) {
@@ -128,7 +97,70 @@ fn check_layer_ordering(
     }
 }
 
-fn check_cycles(crates: &BTreeMap<String, CrateMeta>, findings: &mut Vec<Finding>) {
+fn check_crate_ordering(
+    crates: &WorkspaceGraph,
+    crate_order: &[String],
+    findings: &mut Vec<Finding>,
+) {
+    let rank: BTreeMap<&str, usize> = crate_order
+        .iter()
+        .enumerate()
+        .map(|(i, name)| (name.as_str(), i))
+        .collect();
+
+    for (crate_name, meta) in crates {
+        let Some(&src_pos) = rank.get(crate_name.as_str()) else {
+            findings.push(Finding {
+                rule_id: "CORE_BOUNDARY_DAG".to_string(),
+                lang: Lang::Agnostic,
+                layer: Layer::StaticD0,
+                severity: Severity::Error,
+                file: meta.rel_manifest.to_string(),
+                line: 1,
+                what: format!(
+                    "Workspace crate '{crate_name}' is missing from `crate_order` in deslop.toml."
+                ),
+                why: "Explicit `crate_order` prevents unreviewed intra-layer coupling and accidental upward edges."
+                    .to_string(),
+                fix: format!(
+                    "Add \"{crate_name}\" to `crate_order` in deslop.toml at its intended lower-triangular position."
+                ),
+                snippet: crate_name.to_string(),
+            });
+            continue;
+        };
+
+        for (dep_name, line) in &meta.deps {
+            if !crates.contains_key(dep_name) {
+                continue;
+            }
+            let Some(&dep_pos) = rank.get(dep_name.as_str()) else {
+                continue;
+            };
+            if dep_pos >= src_pos {
+                findings.push(Finding {
+                    rule_id: "CORE_BOUNDARY_DAG".to_string(),
+                    lang: Lang::Agnostic,
+                    layer: Layer::StaticD0,
+                    severity: Severity::Error,
+                    file: meta.rel_manifest.to_string(),
+                    line: *line,
+                    what: format!(
+                        "Dependency '{crate_name}' -> '{dep_name}' creates an upper-triangular DSM entry relative to `crate_order`."
+                    ),
+                    why: "Dependencies must stay strictly below the DSM diagonal so foundational crates never pull in sibling or higher-level peers.".to_string(),
+                    fix: format!(
+                        "Remove '{dep_name}' from '{}' or invert the dependency into an earlier crate in `crate_order`.",
+                        meta.rel_manifest
+                    ),
+                    snippet: dep_name.to_string(),
+                });
+            }
+        }
+    }
+}
+
+fn check_cycles(crates: &WorkspaceGraph, findings: &mut Vec<Finding>) {
     let mut state: BTreeMap<&str, u8> = BTreeMap::new();
     let mut path: Vec<&str> = Vec::new();
     let mut reported_cycles: BTreeSet<String> = BTreeSet::new();
@@ -149,7 +181,7 @@ fn check_cycles(crates: &BTreeMap<String, CrateMeta>, findings: &mut Vec<Finding
 
 fn dfs_cycle<'a>(
     node: &'a str,
-    crates: &'a BTreeMap<String, CrateMeta>,
+    crates: &'a WorkspaceGraph,
     state: &mut BTreeMap<&'a str, u8>,
     path: &mut Vec<&'a str>,
     reported: &mut BTreeSet<String>,
@@ -195,56 +227,10 @@ fn dfs_cycle<'a>(
     state.insert(node, 2);
 }
 
-fn parse_package_name(cargo_toml: &str) -> Option<String> {
-    let mut in_pkg = false;
-    for raw_line in cargo_toml.lines() {
-        let line = raw_line.split('#').next().unwrap_or("").trim();
-        if line.starts_with('[') {
-            in_pkg = line == "[package]";
-            continue;
-        }
-        if in_pkg
-            && let Some((k, v)) = line.split_once('=')
-            && k.trim() == "name"
-        {
-            return Some(v.trim().trim_matches('"').trim_matches('\'').to_string());
-        }
-    }
-    None
-}
-
-fn parse_workspace_dep_names(cargo_toml: &str) -> Vec<(String, usize)> {
-    let mut deps = Vec::new();
-    let mut in_deps = false;
-    for (idx, raw_line) in cargo_toml.lines().enumerate() {
-        let line = raw_line.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
-        }
-        if line.starts_with('[') && line.ends_with(']') {
-            let section = &line[1..line.len() - 1];
-            in_deps = matches!(
-                section,
-                "dependencies" | "dev-dependencies" | "build-dependencies"
-            );
-            continue;
-        }
-        if !in_deps {
-            continue;
-        }
-        if let Some((lhs, _)) = line.split_once('=') {
-            let clean = lhs.trim().trim_end_matches(".workspace").trim();
-            if !clean.is_empty() {
-                deps.push((clean.to_string(), idx + 1));
-            }
-        }
-    }
-    deps
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn dag_detects_upward_and_sibling_pack_dependencies() {
@@ -271,7 +257,7 @@ mod tests {
         .unwrap();
 
         let order = vec!["core".into(), "pack".into(), "cli".into()];
-        let findings = check_workspace_dag(&dir, &order);
+        let findings = check_workspace_dag(&dir, &order, &[]);
         let _ = fs::remove_dir_all(&dir);
 
         assert_eq!(findings.len(), 2);
@@ -281,5 +267,52 @@ mod tests {
                 .any(|f| f.what.contains("core-a") && f.what.contains("pack-rust"))
         );
         assert!(findings.iter().any(|f| f.what.contains("sibling pack")));
+    }
+
+    #[test]
+    fn crate_order_catches_missing_crate_and_upper_triangular_dsm_entry() {
+        let dir = std::env::temp_dir().join(format!("deslop-dsm-order-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("crates/core-a")).unwrap();
+        fs::create_dir_all(dir.join("crates/core-b")).unwrap();
+        fs::create_dir_all(dir.join("crates/core-c")).unwrap();
+
+        fs::write(
+            dir.join("crates/core-a/Cargo.toml"),
+            "[package]\nname = \"core-a\"\n[dependencies]\ncore-b.workspace = true\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("crates/core-b/Cargo.toml"),
+            "[package]\nname = \"core-b\"\n[dependencies]\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("crates/core-c/Cargo.toml"),
+            "[package]\nname = \"core-c\"\n[dependencies]\n",
+        )
+        .unwrap();
+
+        let crate_order = vec!["core-a".into(), "core-b".into()];
+        let findings = check_workspace_dag(&dir, &[], &crate_order);
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.what.contains("missing from `crate_order`") && f.what.contains("core-c")),
+            "expected missing-crate finding, got: {findings:?}"
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.what.contains("upper-triangular DSM entry")
+                    && f.what.contains("core-a")
+                    && f.what.contains("core-b")),
+            "expected upper-triangular finding, got: {findings:?}"
+        );
+
+        let clean_order = vec!["core-b".into(), "core-a".into(), "core-c".into()];
+        let clean = check_workspace_dag(&dir, &[], &clean_order);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(clean.is_empty(), "expected clean DAG, got: {clean:?}");
     }
 }

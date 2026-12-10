@@ -1,4 +1,4 @@
-//! Zero-dependency offline API inspector for workspace crates and `$CARGO_HOME/registry/src`.
+//! Offline API inspector for workspace crates and `$CARGO_HOME/registry/src`.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};

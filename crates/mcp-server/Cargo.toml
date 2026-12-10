@@ -12,8 +12,10 @@ core-contract.workspace = true
 core-receipt.workspace = true
 core-runner.workspace = true
 core-scanner.workspace = true
-pack-go.workspace = true
 pack-rust.workspace = true
+
+[dev-dependencies]
+pack-go.workspace = true
 pack-ts.workspace = true
 pack-wire.workspace = true
 

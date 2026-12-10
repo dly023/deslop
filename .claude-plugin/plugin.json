@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
-  "description": "Zero-dependency static checks, verification receipts, and engineering workflows for Rust, Go, and TypeScript.",
+  "description": "Lean static checks, verification receipts, and engineering workflows for Rust, Go, and TypeScript.",
   "displayName": "deslop",
   "keywords": [
     "deslop",

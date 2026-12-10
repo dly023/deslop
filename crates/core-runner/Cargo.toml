@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 core-contract.workspace = true
+core-io.workspace = true
 core-ratchet.workspace = true
 core-receipt.workspace = true
 core-scanner.workspace = true

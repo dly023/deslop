@@ -1,4 +1,4 @@
-//! Zero-dependency stdio JSON-RPC 2.0 MCP server exposing `deslop` verification tools.
+//! Stdio JSON-RPC 2.0 MCP server exposing `deslop` verification tools.
 
 mod prompts;
 mod schemas;
@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 
 use core_contract::json::{JsonStyle, Value, parse_json, to_json_string};
+use core_runner::pack::LanguagePack;
 
 use crate::prompts::{prompts_get, prompts_list};
 use crate::schemas::tool_definitions;
@@ -24,6 +25,7 @@ const MAX_MCP_FRAME_BYTES: usize = 4 * 1024 * 1024;
 pub fn run_server<R: BufRead, W: Write>(
     mut reader: R,
     mut writer: W,
+    packs: &[&dyn LanguagePack],
     cli_helps: &[(&str, &str)],
 ) -> Result<(), String> {
     let mut frame_buf = Vec::new();
@@ -43,7 +45,8 @@ pub fn run_server<R: BufRead, W: Write>(
                 if !write_mcp_line(&mut writer, &err_line)? {
                     return Ok(());
                 }
-            } else if !frame_buf.is_empty() && !dispatch_frame(&frame_buf, &mut writer, cli_helps)?
+            } else if !frame_buf.is_empty()
+                && !dispatch_frame(&frame_buf, &mut writer, packs, cli_helps)?
             {
                 return Ok(());
             }
@@ -83,7 +86,7 @@ pub fn run_server<R: BufRead, W: Write>(
                     return Ok(());
                 }
             } else {
-                let keep_going = dispatch_frame(&frame_buf, &mut writer, cli_helps)?;
+                let keep_going = dispatch_frame(&frame_buf, &mut writer, packs, cli_helps)?;
                 frame_buf.clear();
                 if !keep_going {
                     return Ok(());
@@ -97,15 +100,19 @@ pub fn run_server<R: BufRead, W: Write>(
 ///
 /// # Errors
 /// Returns a clear error message if stdin/stdout I/O fails unexpectedly.
-pub fn run_stdio_server(cli_helps: &[(&str, &str)]) -> Result<(), String> {
+pub fn run_stdio_server(
+    packs: &[&dyn LanguagePack],
+    cli_helps: &[(&str, &str)],
+) -> Result<(), String> {
     let stdin = io::stdin();
     let stdout = io::stdout();
-    run_server(stdin.lock(), stdout.lock(), cli_helps)
+    run_server(stdin.lock(), stdout.lock(), packs, cli_helps)
 }
 
 fn dispatch_frame<W: Write>(
     raw_bytes: &[u8],
     writer: &mut W,
+    packs: &[&dyn LanguagePack],
     cli_helps: &[(&str, &str)],
 ) -> Result<bool, String> {
     let trimmed_bytes = raw_bytes.strip_suffix(b"\r").unwrap_or(raw_bytes);
@@ -119,7 +126,7 @@ fn dispatch_frame<W: Write>(
     if line.trim().is_empty() {
         return Ok(true);
     }
-    if let Some(reply) = handle_jsonrpc_line(line, cli_helps) {
+    if let Some(reply) = handle_jsonrpc_line(line, packs, cli_helps) {
         return write_mcp_line(writer, &reply);
     }
     Ok(true)
@@ -143,7 +150,11 @@ fn write_mcp_line<W: Write>(writer: &mut W, line: &str) -> Result<bool, String> 
 
 /// Processes one JSON-RPC 2.0 request or notification line, returning `None` for notifications.
 #[must_use]
-pub fn handle_jsonrpc_line(line: &str, cli_helps: &[(&str, &str)]) -> Option<String> {
+pub fn handle_jsonrpc_line(
+    line: &str,
+    packs: &[&dyn LanguagePack],
+    cli_helps: &[(&str, &str)],
+) -> Option<String> {
     let parsed = match parse_json(line) {
         Ok(v) => v,
         Err(err) => {
@@ -218,7 +229,7 @@ pub fn handle_jsonrpc_line(line: &str, cli_helps: &[(&str, &str)]) -> Option<Str
             let arguments = params
                 .and_then(|p| p.get("arguments"))
                 .and_then(Value::as_object);
-            let res = execute_tool(name, arguments, cli_helps);
+            let res = execute_tool(name, arguments, packs, cli_helps);
             let mut body = BTreeMap::new();
             let mut item = BTreeMap::new();
             item.insert("type".to_string(), Value::Str("text".to_string()));

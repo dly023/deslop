@@ -6,12 +6,12 @@ use std::path::Path;
 use std::time::Instant;
 
 use core_contract::config::load_repo_config;
-use core_contract::fs_util::atomic_write;
 use core_contract::time::{now_utc_iso8601, today_ymd};
 use core_contract::types::{
     AuditSummary, CodeAssumptions, Finding, Lang, Layer, Phase, RepoConfig, Severity, Status,
     StepResult, VerificationReceipt,
 };
+use core_io::atomic_write;
 use core_ratchet::ratchet::{evaluate_ratchet, parse_baseline_json};
 use core_ratchet::waiver::{apply_waivers, load_project_waivers};
 use core_receipt::builder::{GitDirtyState, ReceiptInput, build_receipt, receipt_to_json};

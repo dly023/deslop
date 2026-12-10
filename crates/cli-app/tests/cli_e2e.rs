@@ -27,7 +27,7 @@ fn cli_help_and_unknown_flag_rejection() {
     assert!(stdout.contains("gate"));
 
     for sub in [
-        "doctor", "init", "check", "gate", "inspect", "deps", "timings", "selftest",
+        "doctor", "init", "check", "gate", "inspect", "deps", "dsm", "timings", "selftest",
     ] {
         let bad = Command::new(bin_path())
             .args([sub, "--definitely-invalid-flag"])
@@ -383,4 +383,25 @@ fn cli_selftest_crate_context_and_mcp_setup() {
     assert!(String::from_utf8_lossy(&mcp_dry.stdout).contains("dry-run"));
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cli_dsm_reports_strictly_lower_triangular_workspace() {
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let dsm = Command::new(bin_path())
+        .args(["dsm", "--json", "--cwd", &repo_root.to_string_lossy()])
+        .output()
+        .unwrap();
+    assert_eq!(
+        dsm.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&dsm.stderr)
+    );
+    let out = String::from_utf8_lossy(&dsm.stdout);
+    assert!(out.contains("\"upper_violations\": []"), "got: {out}");
+    assert!(out.contains("core-contract"), "got: {out}");
 }

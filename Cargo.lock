@@ -7,6 +7,7 @@ name = "ai-harness"
 version = "0.1.0"
 dependencies = [
  "core-contract",
+ "core-io",
 ]
 
 [[package]]
@@ -15,6 +16,7 @@ version = "0.1.0"
 dependencies = [
  "ai-harness",
  "core-contract",
+ "core-io",
  "core-ratchet",
  "core-receipt",
  "core-runner",
@@ -31,10 +33,15 @@ name = "core-contract"
 version = "0.1.0"
 
 [[package]]
+name = "core-io"
+version = "0.1.0"
+
+[[package]]
 name = "core-ratchet"
 version = "0.1.0"
 dependencies = [
  "core-contract",
+ "core-io",
 ]
 
 [[package]]
@@ -42,6 +49,7 @@ name = "core-receipt"
 version = "0.1.0"
 dependencies = [
  "core-contract",
+ "core-io",
 ]
 
 [[package]]
@@ -49,6 +57,7 @@ name = "core-runner"
 version = "0.1.0"
 dependencies = [
  "core-contract",
+ "core-io",
  "core-ratchet",
  "core-receipt",
  "core-scanner",
@@ -59,6 +68,7 @@ name = "core-scanner"
 version = "0.1.0"
 dependencies = [
  "core-contract",
+ "core-io",
  "core-ratchet",
 ]
 
@@ -82,6 +92,7 @@ name = "pack-go"
 version = "0.1.0"
 dependencies = [
  "core-contract",
+ "core-io",
  "core-runner",
  "core-scanner",
 ]
@@ -91,6 +102,7 @@ name = "pack-rust"
 version = "0.1.0"
 dependencies = [
  "core-contract",
+ "core-io",
  "core-ratchet",
  "core-runner",
  "core-scanner",
@@ -101,6 +113,7 @@ name = "pack-ts"
 version = "0.1.0"
 dependencies = [
  "core-contract",
+ "core-io",
  "core-ratchet",
  "core-runner",
  "core-scanner",

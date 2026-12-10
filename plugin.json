@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "agents": "./agents/",
-  "description": "Zero-dependency static checks, verification receipts, and engineering workflows for Rust, Go, and TypeScript.",
+  "description": "Lean static checks, verification receipts, and engineering workflows for Rust, Go, and TypeScript.",
   "keywords": [
     "deslop",
     "rust",

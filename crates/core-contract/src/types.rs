@@ -380,8 +380,10 @@ pub struct RepoConfig {
     pub languages: Vec<Lang>,
     /// Maximum allowed lines for production source files.
     pub max_prod_file_lines: usize,
-    /// Expected strictly lower-triangular crate prefix order (e.g. `["core", "pack", "ai", "cli", "mcp"]`).
+    /// Expected strictly lower-triangular crate prefix order (e.g. `["core", "pack", "ai", "mcp", "cli"]`).
     pub layer_order: Vec<String>,
+    /// Optional explicit crate order enforcing a strictly lower-triangular DSM within and across layers.
+    pub crate_order: Vec<String>,
     /// Relative directory names skipped during scanning.
     pub exclude_dirs: Vec<String>,
     /// Explicitly disabled rule IDs.
@@ -400,6 +402,7 @@ impl Default for RepoConfig {
             languages: Vec::new(),
             max_prod_file_lines: 800,
             layer_order: Vec::new(),
+            crate_order: Vec::new(),
             exclude_dirs: Vec::new(),
             disabled_rules: Vec::new(),
             wire_dto_types: Vec::new(),

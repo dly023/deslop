@@ -1,10 +1,10 @@
 # `deslop`
 
-A zero-dependency Rust engineering harness that stops AI-generated code slop, architectural drift, security hazards, and dishonest verification across **Rust**, **Go**, **TypeScript**, and cross-language backend↔frontend contracts.
+A lean, high-performance Rust engineering harness that stops AI-generated code slop, architectural drift, security hazards, and dishonest verification across **Rust**, **Go**, **TypeScript**, and cross-language backend↔frontend contracts.
 
 ## What Makes It Different
 
-1. **Zero External Dependencies, Pure Rust**: Compiles fast (`< 2s`), contains zero `unsafe` code, and requires zero network access.
+1. **Lean, Evidence-Based Dependencies & Pure Safe Rust**: Uses only audited permissive crates with measurable correctness or speed wins, keeps our own codebase `#![forbid(unsafe_code)]`, enforces a strict lower-triangular crate DSM, and compiles in seconds.
 2. **Four Verification Layers**:
    - **`D0` (Pure Static, sub-second / `< 500ms`, zero compiler or AI)**: 66 deterministic rules across `CORE_*` (8), `RUST_*` (36), `GO_*` (9, including `.go-arch-lint.yml` v3 checks), `TS_*` (9), and `WIRE_*` (4), plus strict `deslop.toml` crate-layer boundaries.
    - **`D1` (Compiler & Toolchain)**: Integrates feature-aligned `cargo fmt`/`clippy`/`test`/`nextest`/`doc` (`RUSTDOCFLAGS=-D warnings`)/`cargo-deny`/`cargo-machete`/`deslop-please`, `gofmt`/`go vet`/`go test -race`/`golangci-lint`/`go-arch-lint`/`govulncheck`, and `tsc`/`oxlint`/`biome`/`eslint`/`knip`.

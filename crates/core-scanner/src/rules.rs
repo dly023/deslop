@@ -160,8 +160,11 @@ pub fn scan_core(root: &Path, files: &[ScannedFile], config: &RepoConfig) -> Cor
     }
 
     if !disabled.contains("CORE_BOUNDARY_DAG") {
-        out.findings
-            .extend(check_workspace_dag(root, &config.layer_order));
+        out.findings.extend(check_workspace_dag(
+            root,
+            &config.layer_order,
+            &config.crate_order,
+        ));
     }
 
     out

@@ -1,4 +1,4 @@
-//! Clean-room zero-dependency checker for `.go-arch-lint.yml` (v3) component and vendor boundaries.
+//! Clean-room static checker for `.go-arch-lint.yml` (v3) component and vendor boundaries.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

@@ -1,4 +1,4 @@
-//! Go verification pack: 9 fast D0 static rules, zero-dep `.go-arch-lint.yml` v3 boundary enforcement, and D1 Go toolchain gate.
+//! Go verification pack: 9 fast D0 static rules, `.go-arch-lint.yml` v3 boundary enforcement, and D1 Go toolchain gate.
 
 pub mod arch_boundary;
 pub mod build_gate;
@@ -11,12 +11,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use core_contract::fs_util::probe_tool;
 use core_contract::hash::fnv1a_64_hex;
 use core_contract::types::{CodeAssumptions, FileScope, Finding, Lang, RuleSpec, StepResult};
+use core_io::probe_tool;
 use core_runner::pack::{DoctorCheck, GateContext, InitAction, LanguagePack, ScanContext};
 
-/// Zero-dependency Go verification pack.
+/// Go verification pack.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct GoPack;
 

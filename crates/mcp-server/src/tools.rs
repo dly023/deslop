@@ -16,12 +16,8 @@ use core_receipt::render::{
 use core_runner::pack::{LanguagePack, ProbeLevel, doctor_checks_to_json, render_doctor_human};
 use core_runner::runner::{CheckOptions, GateOptions, ScanScope, run_check, run_doctor, run_gate};
 use core_runner::selftest::{SelftestKeepMode, run_selftest};
-use pack_go::GoPack;
-use pack_rust::RustPack;
 use pack_rust::crate_context::{build_crate_context, inspect_crate_surface, write_crate_context};
 use pack_rust::deps::analyze_cargo_lock;
-use pack_ts::TypeScriptPack;
-use pack_wire::WirePack;
 
 const DEFAULT_MAX_FINDINGS: usize = 50;
 
@@ -41,6 +37,7 @@ pub struct ToolCallResult {
 pub fn execute_tool(
     name: &str,
     args: Option<&BTreeMap<String, Value>>,
+    packs: &[&dyn LanguagePack],
     cli_helps: &[(&str, &str)],
 ) -> ToolCallResult {
     let root = args
@@ -49,16 +46,10 @@ pub fn execute_tool(
         .filter(|s| !s.trim().is_empty())
         .map_or_else(|| PathBuf::from("."), PathBuf::from);
 
-    let rust = RustPack;
-    let go = GoPack;
-    let ts = TypeScriptPack;
-    let wire = WirePack;
-    let packs: [&dyn LanguagePack; 4] = [&rust, &go, &ts, &wire];
-
     match name {
-        "deslop_doctor" => run_doctor_tool(&root, &packs),
-        "deslop_check" => run_check_tool(&root, args, &packs),
-        "deslop_gate" => run_gate_tool(&root, args, &packs),
+        "deslop_doctor" => run_doctor_tool(&root, packs),
+        "deslop_check" => run_check_tool(&root, args, packs),
+        "deslop_gate" => run_gate_tool(&root, args, packs),
         "deslop_inspect" => run_inspect_tool(&root, args),
         "deslop_waive" => ToolCallResult {
             text: "Waivers are a human-only governance decision and cannot be recorded via MCP. Ask the operator to review the finding and run `deslop waive <RULE_ID> --reason \"<invariant>\"` in the CLI.".to_string(),
@@ -67,8 +58,8 @@ pub fn execute_tool(
         },
         "deslop_deps" => run_deps_tool(&root),
         "deslop_ai_sync" => run_ai_sync_tool(&root, args),
-        "deslop_review_copy" => run_review_copy_tool(cli_helps),
-        "deslop_selftest" => run_selftest_tool(args, &packs),
+        "deslop_review_copy" => run_review_copy_tool(packs, cli_helps),
+        "deslop_selftest" => run_selftest_tool(args, packs),
         "deslop_crate_context" => run_crate_context_tool(&root, args),
         other => ToolCallResult {
             text: format!("Unknown MCP tool '{other}'. Call `tools/list` to inspect valid tools."),
@@ -365,17 +356,13 @@ fn run_ai_sync_tool(root: &Path, args: Option<&BTreeMap<String, Value>>) -> Tool
     }
 }
 
-fn run_review_copy_tool(cli_helps: &[(&str, &str)]) -> ToolCallResult {
-    let packet = build_copy_review_packet(
-        cli_helps,
-        &[
-            core_scanner::rules::CORE_RULES,
-            pack_rust::rules_catalog::RUST_RULES,
-            pack_go::rules_catalog::GO_RULES,
-            pack_ts::rules_catalog::TS_RULES,
-            pack_wire::rules_catalog::WIRE_RULES,
-        ],
-    );
+fn run_review_copy_tool(packs: &[&dyn LanguagePack], cli_helps: &[(&str, &str)]) -> ToolCallResult {
+    let mut rule_sets = Vec::with_capacity(1 + packs.len());
+    rule_sets.push(core_scanner::rules::CORE_RULES);
+    for pack in packs {
+        rule_sets.push(pack.rules());
+    }
+    let packet = build_copy_review_packet(cli_helps, &rule_sets);
     let mut m = BTreeMap::new();
     m.insert("packet_markdown".to_string(), Value::Str(packet.clone()));
     ToolCallResult {

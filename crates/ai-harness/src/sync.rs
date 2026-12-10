@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use core_contract::fs_util::atomic_write;
 use core_contract::json::{JsonStyle, Value, int_from_usize, to_json_string};
+use core_io::atomic_write;
 
 use crate::catalog::{AGENTS, EVAL_RUBRIC_MD, PRINCIPLES_MD, SKILLS};
 
@@ -199,7 +199,7 @@ fn common_manifest_fields() -> BTreeMap<String, Value> {
     m.insert(
         "description".to_string(),
         Value::Str(
-            "Zero-dependency static checks, verification receipts, and engineering workflows for Rust, Go, and TypeScript."
+            "Lean static checks, verification receipts, and engineering workflows for Rust, Go, and TypeScript."
                 .to_string(),
         ),
     );

@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use core_contract::fs_util::run_command_bounded;
 use core_contract::json::{Value, parse_json};
+use core_io::run_command_bounded;
 
 use crate::deps::analyze_cargo_lock;
 

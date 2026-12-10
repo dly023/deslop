@@ -17,6 +17,7 @@ use pack_wire::WirePack;
 
 use crate::args::{CliOutput, Command, parse_args};
 use crate::cmd_ai::{handle_ai_crate_context, handle_ai_review_copy, handle_ai_sync};
+use crate::cmd_arch::handle_dsm;
 use crate::cmd_mcp::handle_mcp_action;
 use crate::cmd_receipt::{handle_inspect, handle_selftest, handle_waive};
 use crate::cmd_rust::{handle_deps, handle_timings};
@@ -93,6 +94,7 @@ pub(crate) fn dispatch(raw_args: &[String]) -> i32 {
             output,
         ),
         Command::Deps { root, output } => handle_deps(&root, output),
+        Command::Dsm { root, output } => handle_dsm(&root, output),
         Command::Timings { root, file, output } => handle_timings(&root, file.as_deref(), output),
         Command::AiSync { out, mode, output } => handle_ai_sync(&out, mode, output),
         Command::AiReviewCopy { output } => handle_ai_review_copy(output),
@@ -103,7 +105,7 @@ pub(crate) fn dispatch(raw_args: &[String]) -> i32 {
             output,
         } => handle_ai_crate_context(&root, crate_name.as_deref(), mode, output),
         Command::Selftest { keep, output } => handle_selftest(keep, &packs, output),
-        Command::Mcp(action) => handle_mcp_action(action),
+        Command::Mcp(action) => handle_mcp_action(action, &packs),
     }
 }
 

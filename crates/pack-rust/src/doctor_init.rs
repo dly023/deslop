@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use core_contract::fs_util::{probe_tool, run_command_bounded};
+use core_io::{probe_tool, run_command_bounded};
 use core_runner::pack::{DoctorCheck, InitAction, InitExecutable, ProbeLevel};
 
 /// Probes Rust toolchain binaries and checks for conflicting `RUSTC_WRAPPER` settings.

@@ -9,7 +9,7 @@ use core_contract::config::load_repo_config;
 use core_contract::types::{CodeAssumptions, Finding, Lang, RuleSpec, StepResult};
 use core_runner::pack::{DoctorCheck, GateContext, InitAction, LanguagePack, ScanContext};
 
-/// Zero-dependency cross-language wire contract pack.
+/// Cross-language wire contract pack.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WirePack;
 

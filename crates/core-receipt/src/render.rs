@@ -2,11 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use core_contract::fs_util::sanitize_terminal_text;
 use core_contract::json::{JsonStyle, Value, int_from_usize, to_json_string};
 use core_contract::types::{
     AuditSummary, Finding, OutputFormat, Severity, Status, StepResult, VerificationReceipt,
 };
+use core_io::sanitize_terminal_text;
 
 use crate::diff::ReceiptDiff;
 

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use core_contract::fs_util::probe_tool;
+use core_io::probe_tool;
 use core_runner::pack::{DoctorCheck, InitAction, InitExecutable, ProbeLevel};
 
 /// Probes Node/Bun runtimes and TS static tooling concurrently.

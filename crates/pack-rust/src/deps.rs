@@ -1,4 +1,4 @@
-//! Zero-dependency single-pass `Cargo.lock` and workspace feature analyzer.
+//! Single-pass `Cargo.lock` and workspace feature analyzer.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

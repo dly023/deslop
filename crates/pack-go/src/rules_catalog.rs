@@ -2,7 +2,7 @@
 
 use core_contract::types::{Lang, Layer, RuleSpec, Severity};
 
-/// All 9 Go D0 rules (8 source rules + 1 zero-dependency `.go-arch-lint.yml` boundary rule).
+/// All 9 Go D0 rules (8 source rules + 1 `.go-arch-lint.yml` boundary rule).
 pub const GO_RULES: &[RuleSpec] = &[
     RuleSpec {
         id: "GO_IGNORED_ERROR",
