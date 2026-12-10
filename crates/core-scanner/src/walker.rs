@@ -3,12 +3,13 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 use core_contract::fs_util::{normalize_rel_path, run_command_bounded};
 use core_contract::types::{FileScope, Lang, RepoConfig};
 
 /// Discovered source or manifest file in the workspace.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ScannedFile {
     /// Workspace-relative POSIX path.
     pub rel_path: String,
@@ -20,6 +21,46 @@ pub struct ScannedFile {
     pub scope: FileScope,
     /// True if filename is `Cargo.toml`, `go.mod`, `package.json`, etc.
     pub is_manifest: bool,
+    /// Lazy shared UTF-8 source cache populated on first `read_text` call.
+    pub cached_text: Arc<OnceLock<Option<String>>>,
+}
+
+impl PartialEq for ScannedFile {
+    fn eq(&self, other: &Self) -> bool {
+        self.rel_path == other.rel_path
+            && self.abs_path == other.abs_path
+            && self.lang == other.lang
+            && self.scope == other.scope
+            && self.is_manifest == other.is_manifest
+    }
+}
+
+impl Eq for ScannedFile {}
+
+/// Creates a source file descriptor with an empty lazy UTF-8 text cache.
+#[must_use]
+pub fn new_scanned_file(
+    rel_path: String,
+    abs_path: PathBuf,
+    lang: Lang,
+    scope: FileScope,
+) -> ScannedFile {
+    ScannedFile {
+        rel_path,
+        abs_path,
+        lang,
+        scope,
+        is_manifest: false,
+        cached_text: Arc::new(OnceLock::new()),
+    }
+}
+
+/// Reads and caches UTF-8 source text once per file across all core and pack scanners.
+#[must_use]
+pub fn read_file_text(file: &ScannedFile) -> Option<&str> {
+    file.cached_text
+        .get_or_init(|| fs::read_to_string(&file.abs_path).ok())
+        .as_deref()
 }
 
 const DEFAULT_SKIP_DIRS: &[&str] = &[
@@ -74,13 +115,9 @@ pub fn discover_files(root: &Path, config: &RepoConfig) -> Vec<ScannedFile> {
 
             let (lang, is_manifest) = classify_file(name_str);
             let scope = classify_scope(&rel, name_str);
-            out.push(ScannedFile {
-                rel_path: rel,
-                abs_path: path,
-                lang,
-                scope,
-                is_manifest,
-            });
+            let mut sf = new_scanned_file(rel, path, lang, scope);
+            sf.is_manifest = is_manifest;
+            out.push(sf);
         }
     }
 

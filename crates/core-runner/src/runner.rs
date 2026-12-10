@@ -271,6 +271,7 @@ pub fn run_gate(
                 check.summary.score
             ),
             details: Vec::new(),
+            test_counts: None,
         });
     }
 
@@ -282,6 +283,7 @@ pub fn run_gate(
             root,
             skip_steps: &opts.skip_steps,
             fail_fast: opts.fail_fast,
+            config: &config,
         };
         for pack in &enabled_packs {
             if opts.fail_fast == FailFastMode::StopOnFailure && failed_already {

@@ -1,10 +1,8 @@
 //! Static D0 scanner for all 9 TypeScript `.ts` / `.tsx` production rules.
 
-use std::fs;
-
 use core_contract::types::{FileScope, Finding, Lang, Layer, Severity};
 use core_ratchet::reason::validate_reason;
-use core_scanner::walker::ScannedFile;
+use core_scanner::walker::{ScannedFile, read_file_text};
 
 use crate::rules_catalog::TS_RULES;
 use crate::strip::{has_ts_word, strip_ts_file};
@@ -20,11 +18,24 @@ pub fn scan_ts_sources(files: &[ScannedFile]) -> Vec<Finding> {
         .collect();
 
     if ts_files.len() >= 8 {
+        let workers = std::thread::available_parallelism()
+            .map(std::num::NonZeroUsize::get)
+            .unwrap_or(4)
+            .min(ts_files.len());
+        let chunk_size = ts_files.len().div_ceil(workers);
         let mut all = Vec::new();
         std::thread::scope(|scope| {
             let handles: Vec<_> = ts_files
-                .iter()
-                .map(|file| scope.spawn(move || scan_single_ts_file(file)))
+                .chunks(chunk_size)
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        let mut local = Vec::new();
+                        for file in chunk {
+                            local.extend(scan_single_ts_file(file));
+                        }
+                        local
+                    })
+                })
                 .collect();
             for h in handles {
                 if let Ok(mut items) = h.join() {
@@ -43,11 +54,11 @@ pub fn scan_ts_sources(files: &[ScannedFile]) -> Vec<Finding> {
 }
 
 fn scan_single_ts_file(file: &ScannedFile) -> Vec<Finding> {
-    let Ok(raw) = fs::read_to_string(&file.abs_path) else {
+    let Some(raw) = read_file_text(file) else {
         return Vec::new();
     };
     let raw_lines: Vec<&str> = raw.lines().collect();
-    let stripped = strip_ts_file(&raw);
+    let stripped = strip_ts_file(raw);
     let mut findings = Vec::new();
 
     for (idx, code) in stripped.iter().enumerate() {

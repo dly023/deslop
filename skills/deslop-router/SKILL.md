@@ -12,12 +12,15 @@ Before editing code, state the concrete goal, identify the minimal set of files 
 
 | Task Type | Mandatory First Check | Workflow Steps |
 |---|---|---|
+| **Rust design / borrow error** | Run `deslop ai crate-context` & `deslop deps` | Read `/rust-metacognition` -> trace Domain -> Design -> Mechanics (never `.clone()` first) -> implement -> `deslop check --strict` |
+| **Rust code review** | Run `deslop check --strict` & `deslop ai crate-context` | Read `/rust-review` -> run `fmt`/`clippy`/`test` -> audit Soundness -> Errors -> API -> Idioms -> Docs/Tests -> emit tiered report |
+| **Language-to-Rust port** | Capture original behavior / tests first | Read `/rust-port` -> inventory observable behavior & obligations -> port tests first -> design idiomatic Rust API -> verify parity + `PORTING.md` + `deslop gate --strict` |
 | **Bug fix** | Write a failing reproduction first (**Able to fail**) | Inspect producer -> transport -> consumer -> reproduce failing test -> minimal root-cause fix -> `deslop check --strict` -> `deslop gate --receipt` |
 | **Feature from contract** | Define typed schema/enum in single contract crate first | Add typed contract -> update producers & exhaustive destructurers -> add Able-to-fail parity test -> run `deslop gate` |
 | **Refactor / deslop** | Read `/deletion-first-audit` & `/comment-and-prose-hygiene` | Delete dead tests/wrappers/theater -> extract cohesive modules -> verify module boundaries with `deslop-please` (if installed, optional external module-hygiene binary) and `deslop check --strict` |
 | **Wiring audit** | Run `deslop check --lang wire --strict` | Trace HTTP and WebSocket (WS) dispatch, emitted vs. subscribed events, and schema-to-handler parity end-to-end |
 | **Formal verification** | Run `/formal-verification` | Build finite-state or invariant model -> prove it catches an injected break -> record covered files & sync commit SHA |
-| **Pre-PR ship** | Compare receipts with `deslop inspect --diff <base-receipt.json> <head-receipt.json>` | Commit clean tree -> run `deslop gate --phase post-build --strict --receipt .deslop/receipt.json` -> verify `CLEAN (UNTAINTED)` -> run `/copy-clarity-review` |
+| **Pre-PR ship** | Compare receipts with `deslop inspect --diff <base-receipt.json> <head-receipt.json>` | Commit clean tree -> run `deslop selftest` + `deslop gate --phase post-build --strict --receipt .deslop/receipt.json` -> verify `CLEAN (UNTAINTED)` -> run `/copy-clarity-review` |
 
 ## Harness Adapter Reference
 

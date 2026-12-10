@@ -2,23 +2,24 @@
 
 use std::path::PathBuf;
 
+pub(crate) use crate::args_mcp::CliOutput;
+use crate::args_mcp::{McpAction, parse_mcp_args, req_val, unknown_flag};
 use ai_harness::sync::SyncMode;
 use core_contract::types::{Lang, OutputFormat, Phase, StrictMode};
 use core_runner::pack::FailFastMode;
 use core_runner::runner::{ApplyMode, ScanScope};
+use core_runner::selftest::SelftestKeepMode;
 
-/// Output encoding for subcommands supporting human text or structured JSON.
+/// Whether `deslop ai crate-context` prints only or writes `.deslop/crate-context.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CliOutput {
-    /// Human-readable terminal text.
-    Human,
-    /// Structured RFC-8259 JSON.
-    Json,
+pub(crate) enum CrateContextMode {
+    PrintOnly,
+    WriteFile,
 }
 
 /// Parsed command ready for execution.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Command {
+pub(crate) enum Command {
     /// Print top-level or subcommand help.
     Help(Option<String>),
     /// Check local tools and configuration conflicts (`deslop doctor`).
@@ -80,15 +81,27 @@ pub enum Command {
     },
     /// Build a blinded copy-clarity review packet across help, rules, and skills (`deslop ai review-copy`).
     AiReviewCopy { output: CliOutput },
-    /// Run the zero-dependency stdio JSON-RPC 2.0 MCP server (`deslop mcp`).
-    Mcp,
+    /// Generate offline crate-context guidance from Cargo.toml and Cargo.lock (`deslop ai crate-context`).
+    AiCrateContext {
+        root: PathBuf,
+        crate_name: Option<String>,
+        mode: CrateContextMode,
+        output: CliOutput,
+    },
+    /// Run live planted-defect verification across static rules and receipt diffs (`deslop selftest`).
+    Selftest {
+        keep: SelftestKeepMode,
+        output: CliOutput,
+    },
+    /// Run or configure the zero-dependency stdio JSON-RPC 2.0 MCP server (`deslop mcp`).
+    Mcp(McpAction),
 }
 
-/// Parses raw CLI arguments (excluding argv[0]) into `Command`.
+/// Parses raw CLI arguments (excluding `argv[0]`) into `Command`.
 ///
 /// # Errors
 /// Rejects missing arguments or unknown flags with clear instructions pointing to `--help`.
-pub fn parse_args(args: &[String]) -> Result<Command, String> {
+pub(crate) fn parse_args(args: &[String]) -> Result<Command, String> {
     let Some(first) = args.first().map(String::as_str) else {
         return Ok(Command::Help(None));
     };
@@ -111,9 +124,10 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
         "deps" => parse_deps(rest),
         "timings" => parse_timings(rest),
         "ai" => parse_ai(rest),
-        "mcp" => parse_mcp(rest),
+        "selftest" => parse_selftest(rest),
+        "mcp" => parse_mcp_args(rest).map(Command::Mcp),
         other => Err(format!(
-            "Unknown command '{other}'. Valid commands: doctor, init, check, gate, inspect, waive, deps, timings, ai, mcp. Run `deslop --help` to see usage."
+            "Unknown command '{other}'. Valid commands: doctor, init, check, gate, inspect, waive, deps, timings, selftest, ai, mcp. Run `deslop --help` to see usage."
         )),
     }
 }
@@ -390,7 +404,7 @@ fn parse_timings(args: &[String]) -> Result<Command, String> {
 fn parse_ai(args: &[String]) -> Result<Command, String> {
     let Some(sub) = args.first().map(String::as_str) else {
         return Err(
-            "Missing `ai` subcommand. Expected `deslop ai sync` or `deslop ai review-copy`. Run `deslop ai --help` for usage."
+            "Missing `ai` subcommand. Expected `deslop ai sync`, `deslop ai review-copy`, or `deslop ai crate-context`. Run `deslop ai --help` for usage."
                 .to_string(),
         );
     };
@@ -425,37 +439,46 @@ fn parse_ai(args: &[String]) -> Result<Command, String> {
             }
             Ok(Command::AiReviewCopy { output })
         }
+        "crate-context" => parse_ai_crate_context(rest),
         other => Err(format!(
-            "Unknown `ai` subcommand '{other}'. Expected `sync` or `review-copy`. Run `deslop ai --help`."
+            "Unknown `ai` subcommand '{other}'. Expected `sync`, `review-copy`, or `crate-context`. Run `deslop ai --help`."
         )),
     }
 }
 
-fn parse_mcp(args: &[String]) -> Result<Command, String> {
-    if let Some(bad) = args.first() {
-        return Err(unknown_flag("mcp", bad));
+fn parse_selftest(args: &[String]) -> Result<Command, String> {
+    let mut keep = SelftestKeepMode::Cleanup;
+    let mut output = CliOutput::Human;
+    for arg in args {
+        match arg.as_str() {
+            "--keep" => keep = SelftestKeepMode::Keep,
+            "--json" => output = CliOutput::Json,
+            bad => return Err(unknown_flag("selftest", bad)),
+        }
     }
-    Ok(Command::Mcp)
+    Ok(Command::Selftest { keep, output })
 }
 
-fn req_val<'a>(
-    args: &'a [String],
-    idx: &mut usize,
-    flag: &str,
-    subcmd: &str,
-) -> Result<&'a str, String> {
-    let next_idx = *idx + 1;
-    let val = args.get(next_idx).ok_or_else(|| {
-        format!(
-            "Option `{flag}` requires a value. Run `deslop {subcmd} --help` to see expected arguments."
-        )
-    })?;
-    *idx = next_idx;
-    Ok(val.as_str())
-}
-
-fn unknown_flag(subcmd: &str, flag: &str) -> String {
-    format!(
-        "Unknown option `{flag}` for `deslop {subcmd}`. Run `deslop {subcmd} --help` to see valid options."
-    )
+fn parse_ai_crate_context(rest: &[String]) -> Result<Command, String> {
+    let mut root = PathBuf::from(".");
+    let mut crate_name: Option<String> = None;
+    let mut mode = CrateContextMode::PrintOnly;
+    let mut output = CliOutput::Human;
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--cwd" => root = PathBuf::from(req_val(rest, &mut i, "--cwd", "ai")?),
+            "--crate" => crate_name = Some(req_val(rest, &mut i, "--crate", "ai")?.to_string()),
+            "--write" => mode = CrateContextMode::WriteFile,
+            "--json" => output = CliOutput::Json,
+            bad => return Err(unknown_flag("ai", bad)),
+        }
+        i += 1;
+    }
+    Ok(Command::AiCrateContext {
+        root,
+        crate_name,
+        mode,
+        output,
+    })
 }

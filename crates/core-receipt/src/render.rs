@@ -85,6 +85,12 @@ pub fn render_receipt_human(receipt: &VerificationReceipt) -> String {
         receipt.audit.warnings,
         receipt.audit.waived_count
     ));
+    if receipt.tests.passed > 0 || receipt.tests.ignored > 0 {
+        out.push_str(&format!(
+            "  Tests        : {} passed, {} ignored\n",
+            receipt.tests.passed, receipt.tests.ignored
+        ));
+    }
     if !receipt.taint_reasons.is_empty() {
         out.push_str("  Why Tainted  :\n");
         for reason in &receipt.taint_reasons {

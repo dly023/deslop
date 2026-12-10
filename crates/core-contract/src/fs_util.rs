@@ -139,19 +139,35 @@ pub fn run_command_bounded(
     cwd: &Path,
     timeout_ms: u64,
 ) -> Result<CommandOutput, String> {
+    run_command_bounded_env(program, args, &[], cwd, timeout_ms)
+}
+
+/// Executes `program` with `args` and extra `envs` in `cwd`, draining pipes up to `8 MiB` and enforcing `timeout_ms`.
+///
+/// # Errors
+/// Returns a clear diagnostic string when spawning or waiting fails.
+pub fn run_command_bounded_env(
+    program: &str,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    cwd: &Path,
+    timeout_ms: u64,
+) -> Result<CommandOutput, String> {
     let start = Instant::now();
-    let mut child = Command::new(program)
-        .args(args)
+    let mut cmd = Command::new(program);
+    cmd.args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| {
-            format!(
-                "Could not start '{program}': {err}. Check that '{program}' is installed and available on PATH."
-            )
-        })?;
+        .stderr(Stdio::piped());
+    for &(k, v) in envs {
+        cmd.env(k, v);
+    }
+    let mut child = cmd.spawn().map_err(|err| {
+        format!(
+            "Could not start '{program}': {err}. Check that '{program}' is installed and available on PATH."
+        )
+    })?;
 
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();

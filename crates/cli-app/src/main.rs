@@ -1,8 +1,12 @@
 //! `deslop` CLI entrypoint.
 
 mod args;
+mod args_mcp;
+mod cmd_ai;
+mod cmd_mcp;
+mod cmd_receipt;
+mod cmd_rust;
 mod commands;
-mod commands_ai;
 mod help;
 mod io_out;
 

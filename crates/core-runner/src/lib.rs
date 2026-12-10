@@ -2,3 +2,5 @@
 
 pub mod pack;
 pub mod runner;
+pub mod selftest;
+mod selftest_fixtures;

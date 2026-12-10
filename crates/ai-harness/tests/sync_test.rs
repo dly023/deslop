@@ -31,6 +31,16 @@ fn sync_writes_all_harnesses_detects_drift_and_enforces_codex_and_agent_rules() 
             .join("skills/setup-deslop/agents/openai.yaml")
             .is_file()
     );
+    assert!(
+        !root
+            .join("skills/rust-metacognition/agents/openai.yaml")
+            .is_file()
+    );
+    assert!(root.join("skills/rust-review/agents/openai.yaml").is_file());
+    assert!(root.join("skills/rust-port/agents/openai.yaml").is_file());
+    assert!(root.join("skills/rust-metacognition/SKILL.md").is_file());
+    assert!(root.join("skills/rust-review/SKILL.md").is_file());
+    assert!(root.join("skills/rust-port/SKILL.md").is_file());
     assert!(root.join("agents/copy-clarity-reviewer.md").is_file());
 
     let reviewer_md = fs::read_to_string(root.join("agents/copy-clarity-reviewer.md")).unwrap();

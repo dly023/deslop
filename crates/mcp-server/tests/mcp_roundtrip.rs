@@ -48,7 +48,47 @@ fn mcp_initialize_tools_list_check_review_and_unknown_method() {
         .and_then(|r| r.get("tools"))
         .and_then(Value::as_array)
         .unwrap();
-    assert_eq!(tools.len(), 8);
+    assert_eq!(tools.len(), 9);
+    assert!(!tools.iter().any(|t| {
+        t.as_object()
+            .and_then(|m| m.get("name"))
+            .and_then(Value::as_str)
+            == Some("deslop_waive")
+    }));
+    let first_tool = tools[0].as_object().unwrap();
+    assert!(first_tool.contains_key("outputSchema"));
+    assert!(first_tool.contains_key("annotations"));
+
+    let init_2025 = handle_jsonrpc_line(
+        r#"{"jsonrpc":"2.0","id":10,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+        helps,
+    )
+    .unwrap();
+    assert!(init_2025.contains("2025-06-18"));
+
+    let prompts_raw = handle_jsonrpc_line(
+        r#"{"jsonrpc":"2.0","id":11,"method":"prompts/list"}"#,
+        helps,
+    )
+    .unwrap();
+    let prompts_val = parse_json(&prompts_raw).unwrap();
+    let prompts = prompts_val
+        .as_object()
+        .unwrap()
+        .get("result")
+        .and_then(Value::as_object)
+        .and_then(|r| r.get("prompts"))
+        .and_then(Value::as_array)
+        .unwrap();
+    assert_eq!(prompts.len(), 5);
+
+    let prompt_get_raw = handle_jsonrpc_line(
+        r#"{"jsonrpc":"2.0","id":12,"method":"prompts/get","params":{"name":"rust_metacognition","arguments":{"target":"E0382"}}}"#,
+        helps,
+    )
+    .unwrap();
+    assert!(prompt_get_raw.contains("E0382"));
+    assert!(prompt_get_raw.contains("Domain"));
 
     let seq = MCP_SEQ.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("deslop-mcp-{}-{seq}", std::process::id()));
@@ -158,6 +198,60 @@ fn mcp_initialize_tools_list_check_review_and_unknown_method() {
     .unwrap();
     assert!(deps_raw.contains("native_tls_crates"));
     assert!(deps_raw.contains("native-tls"));
+    assert!(deps_raw.contains("git_crates"));
+    assert!(deps_raw.contains("structuredContent"));
+
+    let summary_raw = handle_jsonrpc_line(
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{{"name":"deslop_check","arguments":{{"cwd":"{}","summary_only":true}}}}}}"#,
+            dir.display()
+        ),
+        helps,
+    )
+    .unwrap();
+    assert!(summary_raw.contains("structuredContent"));
+    assert!(summary_raw.contains("Summary:"));
+
+    let selftest_raw = handle_jsonrpc_line(
+        r#"{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"deslop_selftest","arguments":{}}}"#,
+        helps,
+    )
+    .unwrap();
+    assert!(selftest_raw.contains("PASS"));
+    assert!(selftest_raw.contains("structuredContent"));
+
+    let ctx_raw = handle_jsonrpc_line(
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{{"name":"deslop_crate_context","arguments":{{"cwd":"{}"}}}}}}"#,
+            dir.display()
+        ),
+        helps,
+    )
+    .unwrap();
+    assert!(ctx_raw.contains("Project Crate Context"));
+    assert!(ctx_raw.contains("structuredContent"));
+
+    fs::write(
+        dir.join("src/lib.rs"),
+        "//! Demo crate docs.\npub fn demo_api(x: i32) -> i32 { x + 1 }\n",
+    )
+    .unwrap();
+    let api_raw = handle_jsonrpc_line(
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{{"name":"deslop_crate_context","arguments":{{"cwd":"{}","crate_name":"demo"}}}}}}"#,
+            dir.display()
+        ),
+        helps,
+    )
+    .unwrap();
+    assert!(api_raw.contains("pub fn demo_api"));
+
+    let waive_refused = handle_jsonrpc_line(
+        r#"{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"deslop_waive","arguments":{"rule":"RUST_PROD_UNWRAP","reason":"testing refusal"}}}"#,
+        helps,
+    )
+    .unwrap();
+    assert!(waive_refused.contains("human-only"));
 
     let _ = fs::remove_dir_all(&dir);
 }

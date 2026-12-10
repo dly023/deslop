@@ -1,5 +1,6 @@
 //! Zero-dependency stdio JSON-RPC 2.0 MCP server exposing `deslop` verification tools.
 
+mod prompts;
 mod schemas;
 pub mod tools;
 
@@ -8,10 +9,12 @@ use std::io::{self, BufRead, Write};
 
 use core_contract::json::{JsonStyle, Value, parse_json, to_json_string};
 
+use crate::prompts::{prompts_get, prompts_list};
 use crate::schemas::tool_definitions;
 use crate::tools::execute_tool;
 
-const PROTOCOL_VERSION: &str = "2024-11-05";
+const PROTOCOL_DEFAULT: &str = "2024-11-05";
+const PROTOCOL_2025: &str = "2025-06-18";
 
 /// Runs the line-delimited JSON-RPC 2.0 server over stdin/stdout until EOF.
 ///
@@ -81,9 +84,32 @@ pub fn handle_jsonrpc_line(line: &str, cli_helps: &[(&str, &str)]) -> Option<Str
     let req_id = id?;
 
     match method {
-        "initialize" => Some(ok_response(req_id, initialize_result())),
+        "initialize" => {
+            let client_ver = params
+                .and_then(|p| p.get("protocolVersion"))
+                .and_then(Value::as_str);
+            let negotiated = match client_ver {
+                Some(PROTOCOL_2025) => PROTOCOL_2025,
+                _ => PROTOCOL_DEFAULT,
+            };
+            Some(ok_response(req_id, initialize_result(negotiated)))
+        }
         "ping" => Some(ok_response(req_id, Value::Object(BTreeMap::new()))),
         "tools/list" => Some(ok_response(req_id, tool_definitions())),
+        "prompts/list" => Some(ok_response(req_id, prompts_list())),
+        "prompts/get" => {
+            let name = params
+                .and_then(|p| p.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let arguments = params
+                .and_then(|p| p.get("arguments"))
+                .and_then(Value::as_object);
+            match prompts_get(name, arguments) {
+                Ok(payload) => Some(ok_response(req_id, payload)),
+                Err((code, msg)) => Some(error_response(req_id, code, &msg)),
+            }
+        }
         "tools/call" => {
             let name = params
                 .and_then(|p| p.get("name"))
@@ -108,6 +134,9 @@ pub fn handle_jsonrpc_line(line: &str, cli_helps: &[(&str, &str)]) -> Option<Str
                 "content".to_string(),
                 Value::Array(vec![Value::Object(item)]),
             );
+            if let Some(structured) = res.structured {
+                body.insert("structuredContent".to_string(), structured);
+            }
             if res.is_error {
                 body.insert("isError".to_string(), Value::Bool(true));
             }
@@ -117,15 +146,16 @@ pub fn handle_jsonrpc_line(line: &str, cli_helps: &[(&str, &str)]) -> Option<Str
             req_id,
             -32601,
             &format!(
-                "Unknown MCP method '{other}'. Supported: initialize, ping, tools/list, tools/call."
+                "Unknown MCP method '{other}'. Supported: initialize, ping, tools/list, tools/call, prompts/list, prompts/get."
             ),
         )),
     }
 }
 
-fn initialize_result() -> Value {
+fn initialize_result(protocol_version: &str) -> Value {
     let mut caps = BTreeMap::new();
     caps.insert("tools".to_string(), Value::Object(BTreeMap::new()));
+    caps.insert("prompts".to_string(), Value::Object(BTreeMap::new()));
 
     let mut info = BTreeMap::new();
     info.insert("name".to_string(), Value::Str("deslop".to_string()));
@@ -134,7 +164,7 @@ fn initialize_result() -> Value {
     let mut res = BTreeMap::new();
     res.insert(
         "protocolVersion".to_string(),
-        Value::Str(PROTOCOL_VERSION.to_string()),
+        Value::Str(protocol_version.to_string()),
     );
     res.insert("capabilities".to_string(), Value::Object(caps));
     res.insert("serverInfo".to_string(), Value::Object(info));

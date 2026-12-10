@@ -1,10 +1,9 @@
 //! Static cross-language wire contract scanner across Rust, Go, and TypeScript files.
 
 use std::collections::BTreeSet;
-use std::fs;
 
 use core_contract::types::{FileScope, Finding, Lang, Layer, RepoConfig, Severity};
-use core_scanner::walker::ScannedFile;
+use core_scanner::walker::{ScannedFile, read_file_text};
 
 use crate::rules_catalog::WIRE_RULES;
 
@@ -56,35 +55,35 @@ pub fn scan_wire_contracts(files: &[ScannedFile], config: &RepoConfig) -> Vec<Fi
         if file.is_manifest || file.scope != FileScope::Production {
             continue;
         }
-        let Ok(raw) = fs::read_to_string(&file.abs_path) else {
+        let Some(raw) = read_file_text(file) else {
             continue;
         };
 
         match file.lang {
             Lang::Rust => {
                 if !config.wire_dto_types.is_empty() {
-                    check_exhaustive_destructure(file, &raw, &config.wire_dto_types, &mut findings);
+                    check_exhaustive_destructure(file, raw, &config.wire_dto_types, &mut findings);
                 }
                 if !is_codec_file(&file.rel_path) {
-                    check_stringly_json_scrapes(file, &raw, &mut findings);
+                    check_stringly_json_scrapes(file, raw, &mut findings);
                 }
                 if has_backend && has_frontend {
-                    collect_backend_topics(&raw, &mut emitted_topics);
+                    collect_backend_topics(raw, &mut emitted_topics);
                 }
             }
             Lang::Go => {
                 if has_backend && has_frontend {
-                    collect_backend_topics(&raw, &mut emitted_topics);
+                    collect_backend_topics(raw, &mut emitted_topics);
                 }
             }
             Lang::TypeScript => {
                 if !config.wire_client_dirs.is_empty()
                     && !in_allowed_dir(&file.rel_path, &config.wire_client_dirs)
                 {
-                    check_raw_fetch_calls(file, &raw, &mut findings);
+                    check_raw_fetch_calls(file, raw, &mut findings);
                 }
                 if has_backend && has_frontend {
-                    collect_frontend_subscriptions(file, &raw, &mut frontend_subs);
+                    collect_frontend_subscriptions(file, raw, &mut frontend_subs);
                 }
             }
             Lang::Agnostic | Lang::CrossWire => {}

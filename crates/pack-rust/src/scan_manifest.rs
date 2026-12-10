@@ -1,10 +1,9 @@
 //! `Cargo.toml` manifest D0 scanner for all 5 Cargo rules.
 
-use std::fs;
 use std::path::Path;
 
 use core_contract::types::{Finding, Lang, Layer, Severity};
-use core_scanner::walker::ScannedFile;
+use core_scanner::walker::{ScannedFile, read_file_text};
 
 use crate::rules_catalog::RUST_RULES;
 
@@ -22,7 +21,7 @@ pub fn scan_cargo_manifests(_root: &Path, files: &[ScannedFile]) -> Vec<Finding>
         if file.lang != Lang::Rust || !file.is_manifest {
             continue;
         }
-        let Ok(raw) = fs::read_to_string(&file.abs_path) else {
+        let Some(raw) = read_file_text(file) else {
             continue;
         };
         let is_lib_crate = file
@@ -36,7 +35,7 @@ pub fn scan_cargo_manifests(_root: &Path, files: &[ScannedFile]) -> Vec<Finding>
         } else {
             CrateKind::BinaryOnly
         };
-        scan_single_manifest(file, &raw, kind, &mut findings);
+        scan_single_manifest(file, raw, kind, &mut findings);
     }
     findings
 }

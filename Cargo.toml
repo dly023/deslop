@@ -10,22 +10,32 @@ rust-version = "1.85"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
 missing_debug_implementations = "warn"
+unreachable_pub = "warn"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
+panic_in_result_fn = "deny"
 dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
+allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 await_holding_lock = "deny"
 fn_params_excessive_bools = "deny"
+struct_excessive_bools = "deny"
+clone_on_ref_ptr = "deny"
+rc_buffer = "deny"
 redundant_clone = "warn"
 large_futures = "warn"
 cast_possible_truncation = "warn"
 cast_sign_loss = "warn"
+string_add = "warn"
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
 
 [workspace.dependencies]
 core-contract = { path = "crates/core-contract" }

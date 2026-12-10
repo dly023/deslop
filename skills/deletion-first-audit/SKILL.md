@@ -13,6 +13,7 @@ Inspect and simplify in strict priority order:
    - Delete self-issued checksums, `evidence.json` ledgers checked only by the same process, double-execution recomputes, or `"Validated"` wrappers without a real trust boundary.
 3. **Defensive and fallback bloat**: Inside trusted internal code, delete silent fallbacks (`try new; catch: old`) and broad catch-and-default handlers so real bugs surface loudly. Preserve fail-closed security, auth, transaction, concurrency, and external protocol boundaries.
 4. **Closed justification loops**: When a test, validator, helper, and config exist only to justify one another with no external caller or contract, delete the entire cluster together.
+5. **Wrong abstractions & pseudo-splits**: Collapse speculative generic frameworks with <= 2 callers, bool-ridden shared helpers, and arbitrary line-count dump files (`*_extra`, `*_utils`, `*_helpers`) into crisp, behavior-tested vertical leaf modules. Duplication is cheaper than the wrong abstraction.
 
 ## Confidence Gate
 - **HIGH confidence** (zero callers outside cluster, redundant/tautological): delete directly.

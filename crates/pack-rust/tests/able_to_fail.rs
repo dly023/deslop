@@ -1,4 +1,4 @@
-//! "Able to fail" verification proof for all 29 Rust static D0 rules.
+//! "Able to fail" verification proof for all 36 Rust static D0 rules.
 //! Every rule MUST fail on its broken fixture AND stay silent on its clean counterpart.
 
 use std::collections::BTreeSet;
@@ -49,7 +49,7 @@ fn scan_fixture(files: &[(&str, &str)]) -> Result<Vec<Finding>, String> {
 }
 
 #[test]
-fn all_29_rust_rules_prove_able_to_fail_and_pass_clean() {
+fn all_36_rust_rules_prove_able_to_fail_and_pass_clean() {
     let cases: &[RuleCase] = &[
         RuleCase {
             rule_id: "RUST_PROD_UNWRAP",
@@ -253,6 +253,55 @@ fn all_29_rust_rules_prove_able_to_fail_and_pass_clean() {
             extra_file: None,
             bad_src: "[package]\nname = \"demo\"\n[profile.release]\noverflow-checks = false",
             good_src: "[package]\nname = \"demo\"\n[profile.release]\noverflow-checks = true",
+        },
+        RuleCase {
+            rule_id: "RUST_DENY_WARNINGS_IN_SRC",
+            rel_file: "src/main.rs",
+            extra_file: None,
+            bad_src: "#![deny(warnings)]\nfn main() {}",
+            good_src: "#![forbid(unsafe_code)]\nfn main() {}",
+        },
+        RuleCase {
+            rule_id: "RUST_ALLOW_OVER_EXPECT",
+            rel_file: "src/main.rs",
+            extra_file: None,
+            bad_src: "#[allow(dead_code, reason = \"Retained for Unix backend configuration parity\")]\nfn helper() {}",
+            good_src: "#[expect(dead_code, reason = \"Retained for Unix backend configuration parity\")]\nfn helper() {}",
+        },
+        RuleCase {
+            rule_id: "RUST_BORROWED_OWNED_PARAM",
+            rel_file: "src/main.rs",
+            extra_file: None,
+            bad_src: "fn greet(name: &String) -> usize { name.len() }",
+            good_src: "fn greet(name: &str) -> usize { name.len() }",
+        },
+        RuleCase {
+            rule_id: "RUST_GLOB_IMPORT",
+            rel_file: "src/main.rs",
+            extra_file: None,
+            bad_src: "use std::collections::*;\nfn main() {}",
+            good_src: "use std::collections::BTreeMap;\nfn main() { let _m: BTreeMap<u8, u8> = BTreeMap::new(); }",
+        },
+        RuleCase {
+            rule_id: "RUST_POISON_INTO_INNER",
+            rel_file: "src/main.rs",
+            extra_file: None,
+            bad_src: "use std::sync::Mutex;\nfn read(m: &Mutex<i32>) -> i32 { *m.lock().unwrap_or_else(|e| e.into_inner()) }",
+            good_src: "use std::sync::Mutex;\nfn read(m: &Mutex<i32>) -> Result<i32, &'static str> { m.lock().map(|g| *g).map_err(|_| \"mutex poisoned\") }",
+        },
+        RuleCase {
+            rule_id: "RUST_MEM_FORGET",
+            rel_file: "src/main.rs",
+            extra_file: None,
+            bad_src: "fn leak(s: String) { std::mem::forget(s); }",
+            good_src: "fn keep(s: String) -> std::mem::ManuallyDrop<String> { std::mem::ManuallyDrop::new(s) }",
+        },
+        RuleCase {
+            rule_id: "RUST_UNJUSTIFIED_IGNORE_TEST",
+            rel_file: "tests/integration.rs",
+            extra_file: None,
+            bad_src: "#[test]\n#[ignore]\nfn live_db() {}",
+            good_src: "#[test]\n#[ignore = \"Requires live Postgres socket running on localhost:5432\"]\nfn live_db() {}",
         },
     ];
 

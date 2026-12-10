@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use core_contract::json::Value;
 use core_contract::types::{
     CodeAssumptions, Finding, Lang, RepoConfig, RuleSpec, Status, StepResult,
 };
@@ -37,6 +38,8 @@ pub struct GateContext<'a> {
     pub skip_steps: &'a [String],
     /// Whether to abort remaining steps after a failure.
     pub fail_fast: FailFastMode,
+    /// Loaded `deslop.toml` settings.
+    pub config: &'a RepoConfig,
 }
 
 /// Severity classification of a `deslop doctor` diagnostic probe.
@@ -132,5 +135,50 @@ pub fn missing_tool_step(name: &str, install_hint: &str) -> StepResult {
         duration_ms: 0,
         summary: format!("Optional tool unavailable; step marked degraded ({install_hint})."),
         details: vec![format!("Install: {install_hint}")],
+        test_counts: None,
     }
+}
+
+/// Renders `deslop doctor` diagnostic probes into human-readable terminal text.
+#[must_use]
+pub fn render_doctor_human(checks: &[DoctorCheck]) -> String {
+    let mut out = String::from("=== Environment Doctor ===\n");
+    for c in checks {
+        let tag = match c.level {
+            ProbeLevel::Healthy => "OK      ",
+            ProbeLevel::Degraded => "OPTIONAL",
+            ProbeLevel::Blocking => "BLOCKING",
+        };
+        out.push_str(&format!("  [{tag}] {:<16} {}\n", c.name, c.observation));
+        if !c.action.is_empty() {
+            out.push_str(&format!("             Action: {}\n", c.action));
+        }
+    }
+    out
+}
+
+/// Serializes `deslop doctor` diagnostic probes into a typed JSON object.
+#[must_use]
+pub fn doctor_checks_to_json(checks: &[DoctorCheck]) -> Value {
+    let has_blocking = checks.iter().any(|c| c.level == ProbeLevel::Blocking);
+    let items: Vec<Value> = checks
+        .iter()
+        .map(|c| {
+            let mut m = BTreeMap::new();
+            m.insert("name".to_string(), Value::Str(c.name.clone()));
+            let lvl = match c.level {
+                ProbeLevel::Healthy => "healthy",
+                ProbeLevel::Degraded => "degraded",
+                ProbeLevel::Blocking => "blocking",
+            };
+            m.insert("level".to_string(), Value::Str(lvl.to_string()));
+            m.insert("observation".to_string(), Value::Str(c.observation.clone()));
+            m.insert("action".to_string(), Value::Str(c.action.clone()));
+            Value::Object(m)
+        })
+        .collect();
+    let mut obj = BTreeMap::new();
+    obj.insert("blocking".to_string(), Value::Bool(has_blocking));
+    obj.insert("checks".to_string(), Value::Array(items));
+    Value::Object(obj)
 }

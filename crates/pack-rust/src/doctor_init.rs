@@ -67,7 +67,16 @@ pub fn probe_rust_environment(root: &Path) -> Vec<DoctorCheck> {
                 }
             }
         });
+        let h_ra = scope.spawn(|| {
+            probe_optional(
+                "rust-analyzer",
+                "--version",
+                root,
+                "rustup component add rust-analyzer",
+            )
+        });
         let h_wrapper = scope.spawn(|| check_rustc_wrapper_conflict(root));
+        let h_worktree = scope.spawn(|| check_worktree_and_build_cache(root));
 
         for handle in [
             h_rustc,
@@ -77,7 +86,9 @@ pub fn probe_rust_environment(root: &Path) -> Vec<DoctorCheck> {
             h_deny,
             h_machete,
             h_deslop_please,
+            h_ra,
             h_wrapper,
+            h_worktree,
         ] {
             if let Ok(item) = handle.join() {
                 checks.push(item);
@@ -108,6 +119,12 @@ pub fn plan_rust_init(root: &Path) -> Vec<InitAction> {
             "deslop.toml",
             "Configures deslop languages, max production file lines, and module layer order.",
             "languages = [\"rust\"]\nmax_prod_file_lines = 500\nlayer_order = [\"core\", \"pack\", \"ai\", \"cli\", \"mcp\"]\nexclude_dirs = []\ndisabled_rules = []\n",
+            InitExecutable::Regular,
+        ),
+        (
+            ".deslop/rust-lints.toml",
+            "Idiomatic [workspace.lints] starter snippet (paste into Cargo.toml) enforcing #[expect], SAFETY comments, and zero unwrap/transmute.",
+            STARTER_RUST_LINTS_TOML,
             InitExecutable::Regular,
         ),
         (
@@ -195,12 +212,25 @@ fn check_rustc_wrapper_conflict(root: &Path) -> DoctorCheck {
             observation: format!("differs: project '{proj_w}' vs ~/.cargo/config.toml '{home_w}'"),
             action: "Align build.rustc-wrapper between project and global Cargo config if builds recompile unexpectedly.".to_string(),
         },
-        (Some(w), _, _) | (_, Some(w), _) | (_, _, Some(w)) => DoctorCheck {
-            name: "rustc_wrapper".to_string(),
-            level: ProbeLevel::Healthy,
-            observation: format!("consistent ({w})"),
-            action: String::new(),
-        },
+        (Some(w), _, _) | (_, Some(w), _) | (_, _, Some(w)) => {
+            if !wrapper_executable_exists(&w, root) {
+                DoctorCheck {
+                    name: "rustc_wrapper".to_string(),
+                    level: ProbeLevel::Blocking,
+                    observation: format!("configured '{w}' was not found on PATH"),
+                    action: format!(
+                        "Install `{w}` or unset `RUSTC_WRAPPER` / remove `rustc-wrapper` from Cargo config so `cargo` builds can invoke rustc."
+                    ),
+                }
+            } else {
+                DoctorCheck {
+                    name: "rustc_wrapper".to_string(),
+                    level: ProbeLevel::Healthy,
+                    observation: format!("consistent ({w})"),
+                    action: String::new(),
+                }
+            }
+        }
         (None, None, None) => DoctorCheck {
             name: "rustc_wrapper".to_string(),
             level: ProbeLevel::Healthy,
@@ -210,15 +240,106 @@ fn check_rustc_wrapper_conflict(root: &Path) -> DoctorCheck {
     }
 }
 
-fn read_rustc_wrapper(path: &Path) -> Option<String> {
+const STARTER_RUST_LINTS_TOML: &str = "\
+# Idiomatic Rust lints starter (paste [lints.*] or [workspace.lints.*] into Cargo.toml)
+[workspace.lints.rust]
+unsafe_code = \"forbid\"
+unsafe_op_in_unsafe_fn = \"deny\"
+missing_debug_implementations = \"warn\"
+unreachable_pub = \"warn\"
+
+[workspace.lints.clippy]
+unwrap_used = \"deny\"
+expect_used = \"deny\"
+panic = \"deny\"
+panic_in_result_fn = \"deny\"
+allow_attributes = \"deny\"
+allow_attributes_without_reason = \"deny\"
+await_holding_lock = \"deny\"
+fn_params_excessive_bools = \"deny\"
+struct_excessive_bools = \"deny\"
+clone_on_ref_ptr = \"deny\"
+rc_buffer = \"deny\"
+string_add = \"warn\"
+missing_errors_doc = \"warn\"
+missing_panics_doc = \"warn\"
+";
+
+fn wrapper_executable_exists(wrapper: &str, root: &Path) -> bool {
+    let p = Path::new(wrapper);
+    if p.is_absolute() || wrapper.contains('/') {
+        return p.is_file();
+    }
+    probe_tool(wrapper, "--version", root).is_some()
+        || run_command_bounded("which", &[wrapper], root, 2_000)
+            .is_ok_and(|o| o.exit_code == Some(0))
+}
+
+fn check_worktree_and_build_cache(root: &Path) -> DoctorCheck {
+    let worktree_count =
+        run_command_bounded("git", &["worktree", "list", "--porcelain"], root, 3_000)
+            .ok()
+            .filter(|o| o.exit_code == Some(0))
+            .map_or(0, |o| {
+                o.stdout
+                    .lines()
+                    .filter(|l| l.starts_with("worktree "))
+                    .count()
+            });
+    let shared_target = std::env::var("CARGO_TARGET_DIR")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| read_cargo_config_key(&root.join(".cargo/config.toml"), "target-dir"));
+    let kache = probe_tool("kache", "--version", root);
+    let sccache = probe_tool("sccache", "--version", root);
+
+    if worktree_count > 1 && shared_target.is_some() {
+        return DoctorCheck {
+            name: "worktree_cache".to_string(),
+            level: ProbeLevel::Degraded,
+            observation: format!(
+                "{worktree_count} git worktrees share CARGO_TARGET_DIR ({})",
+                shared_target.unwrap_or_default()
+            ),
+            action: "Use per-worktree `target/` dirs and `kache` (`cargo install kache --locked && kache init`) to avoid Cargo file-lock contention and duplicate builds across agent worktrees.".to_string(),
+        };
+    }
+
+    if worktree_count > 1 && kache.is_none() && sccache.is_none() {
+        return DoctorCheck {
+            name: "worktree_cache".to_string(),
+            level: ProbeLevel::Degraded,
+            observation: format!("{worktree_count} git worktrees detected without kache or sccache"),
+            action: "Install `kache` (`cargo install kache --locked && kache init`) to reuse artifacts across agent worktrees via copy-on-write clones.".to_string(),
+        };
+    }
+
+    let cache_note = match (kache, sccache) {
+        (Some(k), _) => format!("kache ready ({k})"),
+        (None, Some(s)) => format!("sccache ready ({s})"),
+        (None, None) => "single-worktree local target/".to_string(),
+    };
+    DoctorCheck {
+        name: "worktree_cache".to_string(),
+        level: ProbeLevel::Healthy,
+        observation: format!("{} worktree(s), {cache_note}", worktree_count.max(1)),
+        action: String::new(),
+    }
+}
+
+fn read_cargo_config_key(path: &Path, target_key: &str) -> Option<String> {
     let raw = fs::read_to_string(path).ok()?;
     for line in raw.lines() {
         let clean = line.split('#').next().unwrap_or("").trim();
         if let Some((k, v)) = clean.split_once('=')
-            && k.trim() == "rustc-wrapper"
+            && k.trim() == target_key
         {
             return Some(v.trim().trim_matches('"').trim_matches('\'').to_string());
         }
     }
     None
+}
+
+fn read_rustc_wrapper(path: &Path) -> Option<String> {
+    read_cargo_config_key(path, "rustc-wrapper")
 }

@@ -1,8 +1,8 @@
-//! Canonical catalog of all 29 Rust static D0 rules with self-explanatory descriptions.
+//! Canonical catalog of all 36 Rust static D0 rules with self-explanatory descriptions.
 
 use core_contract::types::{Lang, Layer, RuleSpec, Severity};
 
-/// All 29 Rust D0 rules (24 source rules + 5 `Cargo.toml` manifest rules).
+/// All 36 Rust D0 rules (31 source rules + 5 `Cargo.toml` manifest rules).
 pub const RUST_RULES: &[RuleSpec] = &[
     RuleSpec {
         id: "RUST_PROD_UNWRAP",
@@ -265,6 +265,69 @@ pub const RUST_RULES: &[RuleSpec] = &[
         why: "Silent integer wraparound turns arithmetic bounds mistakes into silent data corruption or security bugs.",
         fix: "Remove `overflow-checks = false` or use explicit `.wrapping_*`/`.saturating_*` arithmetic where wraparound is intended.",
     },
+    RuleSpec {
+        id: "RUST_DENY_WARNINGS_IN_SRC",
+        lang: Lang::Rust,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Error,
+        summary: "Source file sets crate-level `#![deny(warnings)]` or `#![forbid(warnings)]`.",
+        why: "New Rust compiler and Clippy releases add new lints that abruptly break downstream builds when warnings are denied inside source.",
+        fix: "Remove `#![deny(warnings)]` from source files and enforce `-D warnings` in CI or `deslop gate` instead.",
+    },
+    RuleSpec {
+        id: "RUST_ALLOW_OVER_EXPECT",
+        lang: Lang::Rust,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Warning,
+        summary: "Uses `#[allow(..., reason = \"...\")]` where `#[expect(..., reason = \"...\")]` should be used.",
+        why: "`#[allow]` stays silent forever after the suppressed lint disappears, accumulating stale exemptions.",
+        fix: "Replace `#[allow(lint, reason = \"...\")]` with `#[expect(lint, reason = \"...\")]` (supported since Rust 1.81).",
+    },
+    RuleSpec {
+        id: "RUST_BORROWED_OWNED_PARAM",
+        lang: Lang::Rust,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Warning,
+        summary: "Function parameter accepts `&String`, `&Vec<T>`, or `&Box<T>` instead of a slice or borrow.",
+        why: "Requiring a reference to an owned container prevents callers from passing string literals, slices, or stack arrays without extra allocations.",
+        fix: "Change `&String` to `&str`, `&Vec<T>` to `&[T]`, and `&Box<T>` to `&T` so deref coercion accepts all callers.",
+    },
+    RuleSpec {
+        id: "RUST_GLOB_IMPORT",
+        lang: Lang::Rust,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Warning,
+        summary: "Production code uses a wildcard import (`use module::*;`) outside a documented prelude.",
+        why: "Glob imports obscure symbol origins and cause ambiguous name collisions when dependencies add new items.",
+        fix: "Import the exact items used (`use module::{TypeA, fn_b};`) or restrict globs to `prelude::*` / `super::*` in tests.",
+    },
+    RuleSpec {
+        id: "RUST_POISON_INTO_INNER",
+        lang: Lang::Rust,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Error,
+        summary: "Recovers a poisoned `Mutex`/`RwLock` via `.into_inner()`, masking an earlier panic.",
+        why: "Lock poisoning signals that a thread panicked mid-mutation, leaving protected data in a potentially torn or invariant-breaking state.",
+        fix: "Propagate the lock error or reconstruct clean state instead of blindly unwrapping poisoned guards with `.into_inner()`.",
+    },
+    RuleSpec {
+        id: "RUST_MEM_FORGET",
+        lang: Lang::Rust,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Warning,
+        summary: "Production code calls `mem::forget(...)`, bypassing `Drop` destructors.",
+        why: "Forgetting owned values silently leaks file descriptors, locks, and RAII cleanup invariants.",
+        fix: "Use `std::mem::ManuallyDrop` with explicit lifetime guarantees or transfer ownership cleanly instead of `mem::forget`.",
+    },
+    RuleSpec {
+        id: "RUST_UNJUSTIFIED_IGNORE_TEST",
+        lang: Lang::Rust,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Warning,
+        summary: "Test uses `#[ignore]` without a substantive reason (`#[ignore = \"...\"]`).",
+        why: "Unexplained `#[ignore]` attributes silently disable failing or obsolete tests while keeping `cargo test` green.",
+        fix: "Fix and enable the test, or explain the external constraint in `#[ignore = \"Requires live Postgres socket in CI\"]` (>= 12 chars).",
+    },
 ];
 
 #[cfg(test)]
@@ -274,7 +337,7 @@ mod tests {
 
     #[test]
     fn all_rust_rules_have_unique_ids_and_self_explanatory_copy() {
-        assert_eq!(RUST_RULES.len(), 29);
+        assert_eq!(RUST_RULES.len(), 36);
         let mut seen = BTreeSet::new();
         for rule in RUST_RULES {
             assert!(seen.insert(rule.id), "duplicate rule id: {}", rule.id);

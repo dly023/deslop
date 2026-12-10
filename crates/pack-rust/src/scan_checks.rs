@@ -1,12 +1,11 @@
 //! Helper predicates and assumption counters shared by `scan_source`.
 
-use std::fs;
 use std::path::Path;
 
 use core_contract::types::{CodeAssumptions, FileScope, Finding, Lang, Layer, Severity};
 use core_ratchet::reason::validate_reason;
 use core_scanner::rules::extract_reason_attr;
-use core_scanner::walker::ScannedFile;
+use core_scanner::walker::{ScannedFile, read_file_text};
 
 use crate::rules_catalog::RUST_RULES;
 use crate::strip::{StrippedLine, has_macro_call, has_method_call, has_word, strip_rust_file};
@@ -55,10 +54,10 @@ pub(crate) fn collect_rust_assumptions_impl(files: &[ScannedFile]) -> CodeAssump
         if file.lang != Lang::Rust || file.is_manifest || file.scope != FileScope::Production {
             continue;
         }
-        let Ok(raw) = fs::read_to_string(&file.abs_path) else {
+        let Some(raw) = read_file_text(file) else {
             continue;
         };
-        for line in strip_rust_file(&raw) {
+        for line in strip_rust_file(raw) {
             if line.in_test {
                 continue;
             }
@@ -132,7 +131,8 @@ pub(crate) fn check_unsafe_and_lint_attrs(
     }
 
     let (stripped_span, end_idx) = collect_until_balanced(stripped, idx, 32);
-    if is_allow && BROAD_ALLOW_GROUPS.iter().any(|g| stripped_span.contains(g)) {
+    let is_broad = is_allow && BROAD_ALLOW_GROUPS.iter().any(|g| stripped_span.contains(g));
+    if is_broad {
         findings.push(make_finding("RUST_BROAD_ALLOW", file, line_no, raw));
     }
 
@@ -146,6 +146,9 @@ pub(crate) fn check_unsafe_and_lint_attrs(
         )),
         Some(reason) if validate_reason(&reason).is_err() => {
             findings.push(make_finding("RUST_TRIVIAL_LINT_REASON", file, line_no, raw));
+        }
+        Some(_) if is_allow && !is_broad => {
+            findings.push(make_finding("RUST_ALLOW_OVER_EXPECT", file, line_no, raw));
         }
         _ => {}
     }
@@ -184,7 +187,7 @@ fn collect_until_balanced(
     (joined, end_idx)
 }
 
-fn collect_fn_signature(lines: &[StrippedLine], start: usize) -> Option<String> {
+pub(crate) fn collect_fn_signature(lines: &[StrippedLine], start: usize) -> Option<String> {
     let first = lines[start].code.trim();
     if !has_word(first, "fn") {
         return None;

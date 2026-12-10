@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use core_contract::fs_util::atomic_write;
-use core_contract::json::{JsonStyle, Value, to_json_string};
+use core_contract::json::{JsonStyle, Value, int_from_usize, to_json_string};
 
 use crate::catalog::{AGENTS, EVAL_RUBRIC_MD, PRINCIPLES_MD, SKILLS};
 
@@ -31,6 +31,26 @@ pub struct SyncReport {
     pub drifted: Vec<String>,
     /// Count of files already identical on disk.
     pub unchanged: usize,
+}
+
+impl SyncReport {
+    /// Serializes this harness sync report into a typed JSON object.
+    #[must_use]
+    pub fn to_json_value(&self) -> Value {
+        let mut m = BTreeMap::new();
+        m.insert("in_sync".to_string(), Value::Bool(self.in_sync));
+        m.insert("total_files".to_string(), int_from_usize(self.total_files));
+        m.insert("unchanged".to_string(), int_from_usize(self.unchanged));
+        m.insert(
+            "written".to_string(),
+            Value::Array(self.written.iter().cloned().map(Value::Str).collect()),
+        );
+        m.insert(
+            "drifted".to_string(),
+            Value::Array(self.drifted.iter().cloned().map(Value::Str).collect()),
+        );
+        Value::Object(m)
+    }
 }
 
 /// Generates or drift-checks plugin manifests, skills, Codex policies, and agents under `out_root`.

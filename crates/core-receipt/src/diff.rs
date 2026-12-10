@@ -38,6 +38,10 @@ pub struct ReceiptDiff {
     pub errors_delta: i64,
     /// Change in active audit warnings.
     pub warnings_delta: i64,
+    /// Change in executed passing tests (`head - base`).
+    pub tests_passed_delta: i64,
+    /// Change in ignored/skipped tests (`head - base`).
+    pub tests_ignored_delta: i64,
     /// Self-explanatory list of every detected regression.
     pub regression_reasons: Vec<String>,
 }
@@ -64,6 +68,8 @@ pub fn diff_receipts(base: &VerificationReceipt, head: &VerificationReceipt) -> 
     let degraded_steps_delta = delta_usize(head.degraded_steps.len(), base.degraded_steps.len());
     let errors_delta = delta_usize(head.audit.errors, base.audit.errors);
     let warnings_delta = delta_usize(head.audit.warnings, base.audit.warnings);
+    let tests_passed_delta = delta_usize(head.tests.passed, base.tests.passed);
+    let tests_ignored_delta = delta_usize(head.tests.ignored, base.tests.ignored);
 
     let mut regression_reasons = Vec::new();
     if !head.failed_steps.is_empty() {
@@ -128,6 +134,19 @@ pub fn diff_receipts(base: &VerificationReceipt, head: &VerificationReceipt) -> 
             "Static audit warnings increased by +{warnings_delta}. Run `deslop check` to inspect and fix each warning."
         ));
     }
+    if base.tests.passed > 0 && head.tests.passed < base.tests.passed {
+        let dropped = base.tests.passed.saturating_sub(head.tests.passed);
+        regression_reasons.push(format!(
+            "Passing test count shrank by -{dropped} ({} -> {}). Restore deleted tests or explain intentional removals.",
+            base.tests.passed, head.tests.passed
+        ));
+    }
+    if tests_ignored_delta > 0 {
+        regression_reasons.push(format!(
+            "Ignored/skipped test count increased by +{tests_ignored_delta} ({} -> {}). Fix ignored tests instead of silencing them.",
+            base.tests.ignored, head.tests.ignored
+        ));
+    }
 
     ReceiptDiff {
         regressed: !regression_reasons.is_empty(),
@@ -145,6 +164,8 @@ pub fn diff_receipts(base: &VerificationReceipt, head: &VerificationReceipt) -> 
         degraded_steps_delta,
         errors_delta,
         warnings_delta,
+        tests_passed_delta,
+        tests_ignored_delta,
         regression_reasons,
     }
 }
@@ -201,6 +222,14 @@ pub fn diff_to_json(diff: &ReceiptDiff) -> String {
     obj.insert(
         "warnings_delta".to_string(),
         Value::Int(diff.warnings_delta),
+    );
+    obj.insert(
+        "tests_passed_delta".to_string(),
+        Value::Int(diff.tests_passed_delta),
+    );
+    obj.insert(
+        "tests_ignored_delta".to_string(),
+        Value::Int(diff.tests_ignored_delta),
     );
     obj.insert(
         "regression_reasons".to_string(),
@@ -260,5 +289,46 @@ mod tests {
         assert_eq!(diff.waived_delta, 1);
         assert!(!diff.base_tainted);
         assert!(diff.head_tainted);
+    }
+
+    #[test]
+    fn diff_catches_test_count_shrink_and_ignored_creep() {
+        use core_contract::types::{Layer, Status, StepResult, TestCounts};
+
+        let mk = |passed: usize, ignored: usize| {
+            build_receipt(ReceiptInput {
+                generated_at: "2026-12-10T10:00:00Z".to_string(),
+                git_head: Some("aaa".to_string()),
+                git_dirty: GitDirtyState::Clean,
+                toolchain_versions: BTreeMap::new(),
+                lockfile_hashes: BTreeMap::new(),
+                steps: vec![StepResult {
+                    name: "rust_test".to_string(),
+                    layer: Layer::BuildD1,
+                    status: Status::Pass,
+                    duration_ms: 10,
+                    summary: "ok".to_string(),
+                    details: Vec::new(),
+                    test_counts: Some(TestCounts { passed, ignored }),
+                }],
+                skipped_steps: Vec::new(),
+                assumptions: CodeAssumptions::default(),
+                audit: AuditSummary::default(),
+            })
+        };
+
+        let base = mk(20, 0);
+        let shrunk = mk(15, 0);
+        let diff_shrink = diff_receipts(&base, &shrunk);
+        assert!(diff_shrink.regressed);
+        assert_eq!(diff_shrink.tests_passed_delta, -5);
+
+        let ignored = mk(20, 2);
+        let diff_ignore = diff_receipts(&base, &ignored);
+        assert!(diff_ignore.regressed);
+        assert_eq!(diff_ignore.tests_ignored_delta, 2);
+
+        let same = diff_receipts(&base, &mk(20, 0));
+        assert!(!same.regressed);
     }
 }

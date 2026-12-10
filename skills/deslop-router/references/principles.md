@@ -32,3 +32,7 @@ These principles govern every code change, architecture decision, and review in 
 
 ## 7. Encode First, Delete Prose
 - Whenever a review rule or bug pattern can be checked statically or by tests, encode it as a `deslop` rule or compiler lint, prove it fails on bad code, and delete duplicate documentation prose.
+
+## 8. Two-Layer Architecture (Hard Core Contracts, Disposable Leaves)
+- **Layer 1 — Core data structures & module boundaries**: Slow down here; lock invariants into explicit enums/newtypes (`RustFeatureSelection`), single-source renderers, and strict one-way dependencies so illegal states are unrepresentable.
+- **Layer 2 — Business logic, commands & UI leaves**: Keep leaf modules flat, isolated, and disposable. Prefer honest local duplication over premature shared abstractions, and refactor only when blocked on the current change (*make the change easy, then make the easy change*) without touching unrelated neighbors.

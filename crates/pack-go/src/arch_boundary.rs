@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use core_contract::types::{FileScope, Finding, Lang, Layer, Severity};
-use core_scanner::walker::ScannedFile;
+use core_scanner::walker::{ScannedFile, read_file_text};
 
 #[derive(Debug, Default)]
 struct ArchSpec {
@@ -105,11 +105,11 @@ pub fn check_go_arch_boundaries(root: &Path, files: &[ScannedFile]) -> Vec<Findi
             continue;
         };
 
-        let Ok(src) = fs::read_to_string(&f.abs_path) else {
+        let Some(src) = read_file_text(f) else {
             continue;
         };
         let rule = spec.deps.get(comp);
-        for (imp, line) in parse_go_imports(&src) {
+        for (imp, line) in parse_go_imports(src) {
             let first_seg = imp.split('/').next().unwrap_or("");
             if !first_seg.contains('.') {
                 continue;

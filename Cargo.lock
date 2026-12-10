@@ -68,7 +68,6 @@ version = "0.1.0"
 dependencies = [
  "ai-harness",
  "core-contract",
- "core-ratchet",
  "core-receipt",
  "core-runner",
  "core-scanner",

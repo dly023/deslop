@@ -63,6 +63,21 @@ pub const SKILLS: &[SkillAsset] = &[
         disable_model_invocation: true,
         markdown: include_str!("../../../ai/skills/copy-clarity-review/SKILL.md"),
     },
+    SkillAsset {
+        slug: "rust-metacognition",
+        disable_model_invocation: false,
+        markdown: include_str!("../../../ai/skills/rust-metacognition/SKILL.md"),
+    },
+    SkillAsset {
+        slug: "rust-review",
+        disable_model_invocation: true,
+        markdown: include_str!("../../../ai/skills/rust-review/SKILL.md"),
+    },
+    SkillAsset {
+        slug: "rust-port",
+        disable_model_invocation: true,
+        markdown: include_str!("../../../ai/skills/rust-port/SKILL.md"),
+    },
 ];
 
 /// Canonical independent agent definitions.

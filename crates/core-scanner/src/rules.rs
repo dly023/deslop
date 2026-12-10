@@ -1,7 +1,6 @@
 //! Language-agnostic D0 rules: secrets, file size, inline waivers, atomic writes, cryptic error copy, and crate DAG.
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::Path;
 
 use core_contract::types::{FileScope, Finding, Lang, Layer, RepoConfig, RuleSpec, Severity};
@@ -9,7 +8,7 @@ use core_ratchet::reason::validate_reason;
 use core_ratchet::waiver::InlineWaiver;
 
 use crate::dag::check_workspace_dag;
-use crate::walker::ScannedFile;
+use crate::walker::{ScannedFile, read_file_text};
 
 /// Canonical catalog of all language-agnostic `CORE_*` rules.
 pub const CORE_RULES: &[RuleSpec] = &[
@@ -127,7 +126,7 @@ pub fn scan_core(root: &Path, files: &[ScannedFile], config: &RepoConfig) -> Cor
     let mut out = CoreScanOutput::default();
 
     for file in files {
-        let Ok(content) = fs::read_to_string(&file.abs_path) else {
+        let Some(content) = read_file_text(file) else {
             continue;
         };
         let lines: Vec<&str> = content.lines().collect();

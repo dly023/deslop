@@ -45,6 +45,7 @@ impl LanguagePack for FakePack {
             duration_ms: 5,
             summary: "fake step outcome".to_string(),
             details: Vec::new(),
+            test_counts: None,
         }]
     }
     fn doctor_probes(&self, _root: &Path) -> Vec<DoctorCheck> {

@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::types::{Lang, RepoConfig};
+use crate::types::{DefaultFeaturesMode, Lang, RepoConfig, RustFeatureSelection};
 
 /// Loads `<root>/deslop.toml` if present, falling back to `RepoConfig::default()` if absent.
 ///
@@ -29,6 +29,9 @@ pub fn load_repo_config(root: &Path) -> Result<RepoConfig, String> {
 /// Reports the exact line number, bad key/value, and expected format.
 pub(crate) fn parse_repo_config(raw: &str) -> Result<RepoConfig, String> {
     let mut cfg = RepoConfig::default();
+    let mut rust_features = Vec::new();
+    let mut rust_all_features = false;
+    let mut rust_no_default_features = false;
     let lines: Vec<&str> = raw.lines().collect();
     let mut idx = 0usize;
     while idx < lines.len() {
@@ -82,14 +85,40 @@ pub(crate) fn parse_repo_config(raw: &str) -> Result<RepoConfig, String> {
             "disabled_rules" => cfg.disabled_rules = parse_str_array(val, start_line, key)?,
             "wire_dto_types" => cfg.wire_dto_types = parse_str_array(val, start_line, key)?,
             "wire_client_dirs" => cfg.wire_client_dirs = parse_str_array(val, start_line, key)?,
+            "rust_features" => rust_features = parse_str_array(val, start_line, key)?,
+            "rust_all_features" => rust_all_features = parse_bool(val, start_line, key)?,
+            "rust_no_default_features" => {
+                rust_no_default_features = parse_bool(val, start_line, key)?;
+            }
             other => {
                 return Err(format!(
-                    "Invalid deslop.toml at line {start_line}: unknown key `{other}`. Allowed keys: languages, max_prod_file_lines, layer_order, exclude_dirs, disabled_rules, wire_dto_types, wire_client_dirs."
+                    "Invalid deslop.toml at line {start_line}: unknown key `{other}`. Allowed keys: languages, max_prod_file_lines, layer_order, exclude_dirs, disabled_rules, wire_dto_types, wire_client_dirs, rust_features, rust_all_features, rust_no_default_features."
                 ));
             }
         }
         idx += 1;
     }
+    if rust_all_features && (!rust_features.is_empty() || rust_no_default_features) {
+        return Err(
+            "Invalid deslop.toml: `rust_all_features = true` cannot be combined with `rust_features` or `rust_no_default_features = true`."
+                .to_string(),
+        );
+    }
+    cfg.rust_feature_selection = if rust_all_features {
+        RustFeatureSelection::AllFeatures
+    } else if rust_no_default_features || !rust_features.is_empty() {
+        let default_features = if rust_no_default_features {
+            DefaultFeaturesMode::DisableDefault
+        } else {
+            DefaultFeaturesMode::IncludeDefault
+        };
+        RustFeatureSelection::Selected {
+            default_features,
+            features: rust_features,
+        }
+    } else {
+        RustFeatureSelection::Default
+    };
     Ok(cfg)
 }
 
@@ -154,6 +183,16 @@ fn has_unclosed_bracket(text: &str) -> bool {
         }
     }
     depth > 0
+}
+
+fn parse_bool(raw: &str, line: usize, key: &str) -> Result<bool, String> {
+    match raw.trim() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        other => Err(format!(
+            "Invalid deslop.toml at line {line}: `{key}` must be `true` or `false`, found `{other}`."
+        )),
+    }
 }
 
 fn parse_str_array(raw: &str, line: usize, key: &str) -> Result<Vec<String>, String> {
@@ -232,5 +271,30 @@ disabled_rules = []
     fn rejects_unknown_key_with_helpful_hint() {
         let err = parse_repo_config("bogus = 1").unwrap_err();
         assert!(err.contains("Allowed keys"), "got: {err}");
+    }
+
+    #[test]
+    fn parses_rust_feature_settings_and_rejects_contradictions() {
+        let ok = parse_repo_config(
+            "rust_no_default_features = true\nrust_features = [\"serde\", \"tokio\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            ok.rust_feature_selection,
+            RustFeatureSelection::Selected {
+                default_features: DefaultFeaturesMode::DisableDefault,
+                features: vec!["serde".to_string(), "tokio".to_string()],
+            }
+        );
+
+        let all = parse_repo_config("rust_all_features = true\n").unwrap();
+        assert_eq!(
+            all.rust_feature_selection,
+            RustFeatureSelection::AllFeatures
+        );
+
+        let bad = parse_repo_config("rust_all_features = true\nrust_features = [\"serde\"]\n")
+            .unwrap_err();
+        assert!(bad.contains("cannot be combined"), "got: {bad}");
     }
 }

@@ -45,7 +45,7 @@ impl LanguagePack for GoPack {
             if file.lang != Lang::Go || file.is_manifest || file.scope != FileScope::Production {
                 continue;
             }
-            if let Ok(raw) = fs::read_to_string(&file.abs_path) {
+            if let Some(raw) = core_scanner::walker::read_file_text(file) {
                 out.allow_attributes += raw
                     .lines()
                     .filter(|l| l.contains("//nolint") || l.contains("// nolint"))

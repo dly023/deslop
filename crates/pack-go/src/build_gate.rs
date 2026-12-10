@@ -50,6 +50,7 @@ fn run_gofmt_step(ctx: &GateContext<'_>) -> StepResult {
             duration_ms: out.duration_ms,
             summary: "All Go files are properly formatted (`gofmt -l .`)".to_string(),
             details: Vec::new(),
+            test_counts: None,
         },
         Ok(out) => StepResult {
             name: "go_fmt".to_string(),
@@ -63,6 +64,7 @@ fn run_gofmt_step(ctx: &GateContext<'_>) -> StepResult {
                 .take(20)
                 .map(ToString::to_string)
                 .collect(),
+            test_counts: None,
         },
         Err(err) => StepResult {
             name: "go_fmt".to_string(),
@@ -71,6 +73,7 @@ fn run_gofmt_step(ctx: &GateContext<'_>) -> StepResult {
             duration_ms: 0,
             summary: err,
             details: Vec::new(),
+            test_counts: None,
         },
     }
 }
@@ -176,6 +179,7 @@ fn run_cmd_step(
             duration_ms: out.duration_ms,
             summary: format!("Step timed out after {STEP_TIMEOUT_MS} ms running `{program}`."),
             details: Vec::new(),
+            test_counts: None,
         },
         Ok(out) if out.exit_code == Some(0) => StepResult {
             name: name.to_string(),
@@ -184,6 +188,7 @@ fn run_cmd_step(
             duration_ms: out.duration_ms,
             summary: ok_summary.to_string(),
             details: Vec::new(),
+            test_counts: None,
         },
         Ok(out) => {
             let mut lines: Vec<String> = out
@@ -203,6 +208,7 @@ fn run_cmd_step(
                 duration_ms: out.duration_ms,
                 summary: fail_summary.to_string(),
                 details: lines,
+                test_counts: None,
             }
         }
         Err(err) => StepResult {
@@ -212,6 +218,7 @@ fn run_cmd_step(
             duration_ms: 0,
             summary: err,
             details: Vec::new(),
+            test_counts: None,
         },
     }
 }

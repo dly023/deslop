@@ -2,7 +2,7 @@
 
 /// Prints root or subcommand help text cleanly explaining purpose, lifecycle phase, flags, and examples.
 #[must_use]
-pub fn help_text(topic: Option<&str>) -> &'static str {
+pub(crate) fn help_text(topic: Option<&str>) -> &'static str {
     match topic {
         Some("doctor") => HELP_DOCTOR,
         Some("init") => HELP_INIT,
@@ -12,6 +12,7 @@ pub fn help_text(topic: Option<&str>) -> &'static str {
         Some("waive") => HELP_WAIVE,
         Some("deps") => HELP_DEPS,
         Some("timings") => HELP_TIMINGS,
+        Some("selftest") => HELP_SELFTEST,
         Some("ai") => HELP_AI,
         Some("mcp") => HELP_MCP,
         _ => HELP_ROOT,
@@ -20,7 +21,7 @@ pub fn help_text(topic: Option<&str>) -> &'static str {
 
 /// Complete list of `(command_topic, help_text)` pages inspected by `deslop ai review-copy`.
 #[must_use]
-pub const fn all_help_pages() -> &'static [(&'static str, &'static str)] {
+pub(crate) const fn all_help_pages() -> &'static [(&'static str, &'static str)] {
     &[
         ("root", HELP_ROOT),
         ("doctor", HELP_DOCTOR),
@@ -31,6 +32,7 @@ pub const fn all_help_pages() -> &'static [(&'static str, &'static str)] {
         ("waive", HELP_WAIVE),
         ("deps", HELP_DEPS),
         ("timings", HELP_TIMINGS),
+        ("selftest", HELP_SELFTEST),
         ("ai", HELP_AI),
         ("mcp", HELP_MCP),
     ]
@@ -52,16 +54,20 @@ LIFECYCLE COMMANDS (in workflow order)
                          skipped, degraded by missing tools, waived, or run on uncommitted edits)
   inspect   [pre-pr]     Read a receipt or diff base vs. head receipts to block silent regressions
   waive     [exception]  Record a justified, optionally expiring rule exception in .deslop/waivers.json
-  deps      [build]      Inspect Cargo.lock for duplicate crate versions and native C TLS/OpenSSL crates
+  deps      [build]      Inspect Cargo.lock for duplicate versions, git sources, native TLS, and workspace features
   timings   [build]      Analyze `cargo build --timings` HTML and highlight slow duplicate crates
-  ai        [harness]    Generate/check multi-agent plugin files or print copy-review packet
-  mcp       [agent]      Run the Model Context Protocol (MCP) server over stdio JSON-RPC 2.0
+  selftest  [verify]     Plant broken and clean fixtures to prove deslop rules and receipt diffs catch real defects
+  ai        [harness]    Generate/check multi-agent plugin files, crate context, or copy-review packet
+  mcp       [agent]      Run the stdio MCP server or print/install/check client registrations
 
 EXAMPLES
   deslop doctor
   deslop check --changed --strict
   deslop gate --phase post-build --receipt .deslop/receipt.json
   deslop inspect --diff base-receipt.json .deslop/receipt.json
+  deslop selftest
+  deslop ai crate-context --write
+  deslop mcp print --client all
   deslop ai sync --check
 
 Run `deslop <command> --help` for detailed flags and examples for any command.
@@ -75,9 +81,10 @@ FLAGS
   --json        Emit machine-readable JSON instead of human text
 
 WHAT IT CHECKS
-  Probes Rust (rustc, cargo, rustfmt, clippy, cargo-deny, cargo-machete, deslop-please),
+  Probes Rust (rustc, cargo, rustfmt, clippy, cargo-deny, cargo-machete, deslop-please,
+  rust-analyzer, kache/sccache/worktree target conflicts, missing RUSTC_WRAPPER binaries),
   Go (go, golangci-lint, go-arch-lint, govulncheck), and TypeScript (bun, node, tsc,
-  oxlint, biome, knip) plus conflicting RUSTC_WRAPPER compiler-cache settings.
+  oxlint, biome, knip).
 
 EXIT CODES
   0  No blocking issues found (optional linters may still be reported as OPTIONAL)
@@ -155,9 +162,9 @@ FLAGS
   --json        Emit structured JSON output
 
 WHAT `--diff` BLOCKS (EXIT 2)
-  Fails whenever head has any failing gate step, turns from untainted to tainted, or increases
-  waivers, expired waivers, #[allow] suppressions, unsafe/foreign-function (FFI)/inline assembly,
-  skipped/degraded steps, or static audit errors/warnings.
+  Fails whenever head has any failing gate step, turns from untainted to tainted, shrinks passing test
+  counts or increases ignored/skipped tests, or increases waivers, expired waivers, #[allow] suppressions,
+  unsafe/foreign-function (FFI)/inline assembly, skipped/degraded steps, or static audit errors/warnings.
 
 EXIT CODES
   0  Single-receipt mode: receipt is readable (read-only view; check Verdict line or use --diff for gating).
@@ -188,11 +195,11 @@ EXIT CODES
 ";
 
 const HELP_DEPS: &str = "\
-deslop deps — inspect Cargo.lock for duplicate crate versions and native C TLS/OpenSSL crates (such as openssl-sys / native-tls)
+deslop deps — inspect Cargo.lock and workspace Cargo.toml manifests
 
 FLAGS
   --cwd <dir>   Target repository directory (default: current directory '.')
-  --json        Emit JSON report (`total_packages`, `duplicate_crates`, `native_tls_crates`)
+  --json        Emit JSON report (`total_packages`, `duplicate_crates`, `native_tls_crates`, `git_crates`, `declared_features`)
 ";
 
 const HELP_TIMINGS: &str = "\
@@ -205,33 +212,63 @@ FLAGS
   --json         Emit JSON report
 ";
 
+const HELP_SELFTEST: &str = "\
+deslop selftest — plant broken and clean fixtures to verify deslop rules and receipt diffs (phase: verify)
+
+FLAGS
+  --keep   Preserve the temporary scratch directory on disk for manual inspection
+  --json   Emit structured JSON report
+
+WHAT IT PROVES
+  Plants known defects (hardcoded secrets, trivial waivers, unwrap, poisoned lock `.into_inner()`,
+  `#![deny(warnings)]`, `&String` params, bare `#[ignore]`, Go/TS/Wire slop, and tainted receipt diffs)
+  and verifies every broken fixture fails on its exact expected check while every clean counterpart passes.
+
+EXIT CODES
+  0  Every planted defect was caught and every clean counterpart passed
+  2  One or more planted defects missed or triggered a false positive
+";
+
 const HELP_AI: &str = "\
-deslop ai — sync multi-agent harness plugins and prepare blinded copy-clarity reviews
+deslop ai — sync multi-agent harness plugins, inspect offline crate APIs, and build copy-clarity packets
 
 USAGE
   deslop ai sync [--check] [--out <dir> | --cwd <dir>] [--json]
   deslop ai review-copy [--json]
+  deslop ai crate-context [--crate <name>] [--cwd <dir>] [--write] [--json]
 
 FLAGS
-  --check       Verify generated files match canonical ai/ sources without modifying disk
-  --out <dir>   Output repository directory (alias: `--cwd <dir>`; default: current directory '.')
-  --json        Emit JSON report
+  --check         Verify generated files match canonical ai/ sources without modifying disk
+  --out <dir>     Output repository directory (alias: `--cwd <dir>`; default: current directory '.')
+  --crate <name>  Inspect a workspace or cached $CARGO_HOME dependency's real `pub` API & features offline
+  --write         Write generated project context to `.deslop/crate-context.md` (with `crate-context`)
+  --json          Emit JSON report
 
 SUBCOMMANDS
-  sync         Generate (or verify with --check) plugin manifests, skills, Codex invocation policies
-               (agents/openai.yaml), and agent files for Antigravity, Claude Code, Codex, and Cursor
-  review-copy  Print all CLI help, rules, principles, and skills as one packet for blind third-party review
+  sync           Generate (or verify with --check) plugin manifests, skills, Codex invocation policies
+                 (agents/openai.yaml), and agent files for Antigravity, Claude Code, Codex, and Cursor
+  review-copy    Print all CLI help, rules, principles, and skills as one packet for blind third-party review
+  crate-context  Analyze Cargo.toml and Cargo.lock offline (or inspect `--crate <name>` source APIs directly)
 
 EXIT CODES
-  0  Generated files written (or all generated files match canonical ai/ under --check)
-  1  Invalid flags or filesystem I/O error
+  0  Completed cleanly (or all generated files match canonical ai/ under --check)
+  1  Invalid flags, missing Cargo.toml/cached crate, or filesystem I/O error
   2  Generated files are out of sync under `--check` (re-run `deslop ai sync` without `--check`)
 ";
 
 const HELP_MCP: &str = "\
-deslop mcp — start the Model Context Protocol (MCP) server over newline-delimited stdio JSON-RPC 2.0
+deslop mcp — run the stdio MCP server or manage client registrations
 
-WHAT IT EXPOSES
-  Exposes deslop_doctor, deslop_check, deslop_gate, deslop_inspect, deslop_waive,
-  deslop_deps, deslop_ai_sync, and deslop_review_copy over newline-delimited stdio JSON-RPC 2.0.
+USAGE
+  deslop mcp [serve]
+  deslop mcp print [--client claude|codex|cursor|antigravity|all]
+  deslop mcp status [--json]
+  deslop mcp install --provider claude|codex|all [--scope user|project|local] [--dry-run] [--json]
+  deslop mcp uninstall --provider claude|codex|all [--scope user|project|local] [--dry-run] [--json]
+
+WHAT THE SERVER EXPOSES
+  Tools: deslop_doctor, deslop_check, deslop_gate, deslop_inspect, deslop_deps,
+         deslop_ai_sync, deslop_review_copy, deslop_selftest, and deslop_crate_context.
+         (Waivers are intentionally human-only via CLI `deslop waive`.)
+  Prompts: rust_metacognition, rust_review, rust_port, deletion_first_audit, copy_clarity_review.
 ";

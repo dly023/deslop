@@ -244,6 +244,41 @@ pub struct Waiver {
     pub expires_on: Option<String>,
 }
 
+/// Aggregate test counts captured during a build gate test step.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TestCounts {
+    /// Total tests executed and passed across unit, integration, and doc suites.
+    pub passed: usize,
+    /// Total tests marked `#[ignore]` or skipped.
+    pub ignored: usize,
+}
+
+/// Whether default Cargo features remain enabled when selecting explicit features.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefaultFeaturesMode {
+    /// Keep Cargo default features enabled alongside explicit features.
+    IncludeDefault,
+    /// Pass `--no-default-features` to Cargo commands.
+    DisableDefault,
+}
+
+/// Mutually exclusive Cargo feature selection configured in `deslop.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum RustFeatureSelection {
+    /// Use the manifest's default features.
+    #[default]
+    Default,
+    /// Enable every feature (`--all-features`).
+    AllFeatures,
+    /// Enable an explicit feature list with or without default features.
+    Selected {
+        /// Whether Cargo default features stay enabled.
+        default_features: DefaultFeaturesMode,
+        /// Explicit feature names passed via `--features`.
+        features: Vec<String>,
+    },
+}
+
 /// Result of a single verification step inside `deslop gate`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StepResult {
@@ -259,6 +294,8 @@ pub struct StepResult {
     pub summary: String,
     /// Optional truncated details or remediation commands.
     pub details: Vec<String>,
+    /// Optional executed/ignored test counts parsed from test runner output.
+    pub test_counts: Option<TestCounts>,
 }
 
 /// Aggregate counters from `deslop check`.
@@ -332,6 +369,8 @@ pub struct VerificationReceipt {
     pub assumptions: CodeAssumptions,
     /// Static audit metrics from the run.
     pub audit: AuditSummary,
+    /// Aggregated executed and ignored test counts from test steps.
+    pub tests: TestCounts,
 }
 
 /// Repository-level `deslop.toml` settings.
@@ -351,6 +390,8 @@ pub struct RepoConfig {
     pub wire_dto_types: Vec<String>,
     /// Relative directories permitted to issue raw backend transport calls.
     pub wire_client_dirs: Vec<String>,
+    /// Mutually exclusive Cargo feature selection passed to `cargo clippy` / `test` / `doc`.
+    pub rust_feature_selection: RustFeatureSelection,
 }
 
 impl Default for RepoConfig {
@@ -363,6 +404,7 @@ impl Default for RepoConfig {
             disabled_rules: Vec::new(),
             wire_dto_types: Vec::new(),
             wire_client_dirs: Vec::new(),
+            rust_feature_selection: RustFeatureSelection::Default,
         }
     }
 }

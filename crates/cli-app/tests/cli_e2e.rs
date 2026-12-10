@@ -27,7 +27,7 @@ fn cli_help_and_unknown_flag_rejection() {
     assert!(stdout.contains("gate"));
 
     for sub in [
-        "doctor", "init", "check", "gate", "inspect", "deps", "timings",
+        "doctor", "init", "check", "gate", "inspect", "deps", "timings", "selftest",
     ] {
         let bad = Command::new(bin_path())
             .args([sub, "--definitely-invalid-flag"])
@@ -306,6 +306,81 @@ fn cli_validation_and_deps_tls_regression_guards() {
     let out = String::from_utf8_lossy(&deps.stdout);
     assert!(out.contains("native_tls_crates"));
     assert!(out.contains("openssl-sys"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cli_selftest_crate_context_and_mcp_setup() {
+    let selftest = Command::new(bin_path())
+        .args(["selftest", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(selftest.status.code(), Some(0));
+    let st_out = String::from_utf8_lossy(&selftest.stdout);
+    assert!(st_out.contains("\"passed\": true"));
+    assert!(st_out.contains("RUST_POISON_INTO_INNER"));
+    assert!(st_out.contains("receipt-test-shrink-regression"));
+
+    let dir = temp_repo("crate-ctx");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"svc\"\nedition = \"2024\"\n[dependencies]\ntokio = { version = \"1\", features = [\"sync\"] }\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+    fs::write(
+        dir.join("src/lib.rs"),
+        "//! Service crate docs.\npub fn serve_requests(port: u16) -> u16 { port }\n",
+    )
+    .unwrap();
+
+    let ctx = Command::new(bin_path())
+        .args([
+            "ai",
+            "crate-context",
+            "--cwd",
+            &dir.to_string_lossy(),
+            "--write",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(ctx.status.code(), Some(0));
+    let ctx_out = String::from_utf8_lossy(&ctx.stdout);
+    assert!(ctx_out.contains("Project Crate Context"));
+    assert!(ctx_out.contains("tokio"));
+    assert!(dir.join(".deslop/crate-context.md").is_file());
+
+    let api_inspect = Command::new(bin_path())
+        .args([
+            "ai",
+            "crate-context",
+            "--cwd",
+            &dir.to_string_lossy(),
+            "--crate",
+            "svc",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(api_inspect.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&api_inspect.stdout).contains("pub fn serve_requests"));
+
+    let mcp_print = Command::new(bin_path())
+        .args(["mcp", "print", "--client", "all"])
+        .output()
+        .unwrap();
+    assert_eq!(mcp_print.status.code(), Some(0));
+    let mp_out = String::from_utf8_lossy(&mcp_print.stdout);
+    assert!(mp_out.contains("\"mcpServers\""));
+    assert!(mp_out.contains("[mcp_servers.deslop]"));
+
+    let mcp_dry = Command::new(bin_path())
+        .args(["mcp", "install", "--provider", "all", "--dry-run", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(mcp_dry.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&mcp_dry.stdout).contains("dry-run"));
 
     let _ = fs::remove_dir_all(&dir);
 }

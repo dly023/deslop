@@ -1,10 +1,9 @@
 //! Static D0 scanner for all 24 Rust `.rs` source rules and production escape-hatch metrics.
 
-use std::fs;
 use std::path::Path;
 
 use core_contract::types::{CodeAssumptions, FileScope, Finding, Lang};
-use core_scanner::walker::ScannedFile;
+use core_scanner::walker::{ScannedFile, read_file_text};
 
 use crate::scan_checks::{
     check_unsafe_and_lint_attrs, collect_rust_assumptions_impl, has_box_dyn_error_pub_api,
@@ -12,11 +11,15 @@ use crate::scan_checks::{
     is_library_source, is_silent_error_drop, is_unbounded_channel, make_finding,
     missing_mod_target,
 };
+use crate::scan_idioms::{
+    has_borrowed_owned_param, has_deny_warnings_attr, has_mem_forget, has_poison_into_inner,
+    has_unjustified_ignore_test, is_non_prelude_glob_import,
+};
 use crate::strip::{has_macro_call, has_method_call, strip_rust_file};
 
 const CLONE_DENSITY_THRESHOLD: usize = 8;
 
-/// Scans all discovered `.rs` files in `files` across the 24 Rust source rules.
+/// Scans all discovered `.rs` files in `files` across the 31 Rust source rules.
 #[must_use]
 pub fn scan_rust_sources(root: &Path, files: &[ScannedFile]) -> Vec<Finding> {
     let rust_files: Vec<&ScannedFile> = files
@@ -25,11 +28,24 @@ pub fn scan_rust_sources(root: &Path, files: &[ScannedFile]) -> Vec<Finding> {
         .collect();
 
     if rust_files.len() >= 8 {
+        let workers = std::thread::available_parallelism()
+            .map(std::num::NonZeroUsize::get)
+            .unwrap_or(4)
+            .min(rust_files.len());
+        let chunk_size = rust_files.len().div_ceil(workers);
         let mut all = Vec::new();
         std::thread::scope(|scope| {
             let handles: Vec<_> = rust_files
-                .iter()
-                .map(|file| scope.spawn(move || scan_single_rust_file(root, file)))
+                .chunks(chunk_size)
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        let mut local = Vec::new();
+                        for file in chunk {
+                            local.extend(scan_single_rust_file(root, file));
+                        }
+                        local
+                    })
+                })
                 .collect();
             for h in handles {
                 if let Ok(mut items) = h.join() {
@@ -54,11 +70,11 @@ pub fn collect_rust_assumptions(files: &[ScannedFile]) -> CodeAssumptions {
 }
 
 fn scan_single_rust_file(root: &Path, file: &ScannedFile) -> Vec<Finding> {
-    let Ok(raw) = fs::read_to_string(&file.abs_path) else {
+    let Some(raw) = read_file_text(file) else {
         return Vec::new();
     };
     let raw_lines: Vec<&str> = raw.lines().collect();
-    let stripped = strip_rust_file(&raw);
+    let stripped = strip_rust_file(raw);
     let mut findings = Vec::new();
 
     let is_prod = file.scope == FileScope::Production;
@@ -83,8 +99,52 @@ fn scan_single_rust_file(root: &Path, file: &ScannedFile) -> Vec<Finding> {
 
         check_unsafe_and_lint_attrs(file, &raw_lines, &stripped, idx, &mut findings);
 
+        if has_unjustified_ignore_test(raw_line, code) {
+            findings.push(make_finding(
+                "RUST_UNJUSTIFIED_IGNORE_TEST",
+                file,
+                line_no,
+                raw_line,
+            ));
+        }
+
         if line.in_test || !is_prod_or_build {
             continue;
+        }
+
+        if has_deny_warnings_attr(code) {
+            findings.push(make_finding(
+                "RUST_DENY_WARNINGS_IN_SRC",
+                file,
+                line_no,
+                raw_line,
+            ));
+        }
+
+        if has_borrowed_owned_param(&stripped, idx) {
+            findings.push(make_finding(
+                "RUST_BORROWED_OWNED_PARAM",
+                file,
+                line_no,
+                raw_line,
+            ));
+        }
+
+        if is_prod && is_non_prelude_glob_import(code) {
+            findings.push(make_finding("RUST_GLOB_IMPORT", file, line_no, raw_line));
+        }
+
+        if has_poison_into_inner(&stripped, idx) {
+            findings.push(make_finding(
+                "RUST_POISON_INTO_INNER",
+                file,
+                line_no,
+                raw_line,
+            ));
+        }
+
+        if is_prod && has_mem_forget(code) {
+            findings.push(make_finding("RUST_MEM_FORGET", file, line_no, raw_line));
         }
 
         if is_prod && (has_method_call(code, "unwrap") || has_method_call(code, "expect")) {

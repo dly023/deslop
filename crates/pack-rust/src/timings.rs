@@ -1,6 +1,7 @@
 //! Parses `cargo build --timings` HTML reports and correlates slow crates with `Cargo.lock` duplicates.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -29,6 +30,54 @@ pub struct TimingsReport {
     pub source_file: String,
     /// Top slowest units sorted descending by `duration_ms`.
     pub slowest_units: Vec<TimingUnit>,
+}
+
+impl TimingsReport {
+    /// Serializes this timing report into a typed JSON object.
+    #[must_use]
+    pub fn into_json_value(self) -> Value {
+        let units: Vec<Value> = self
+            .slowest_units
+            .into_iter()
+            .map(|u| {
+                let mut m = BTreeMap::new();
+                m.insert("name".to_string(), Value::Str(u.name));
+                m.insert("target".to_string(), Value::Str(u.target));
+                m.insert(
+                    "duration_ms".to_string(),
+                    Value::Int(i64::try_from(u.duration_ms).unwrap_or(i64::MAX)),
+                );
+                m.insert(
+                    "is_duplicate_in_lock".to_string(),
+                    Value::Bool(u.is_duplicate_in_lock),
+                );
+                Value::Object(m)
+            })
+            .collect();
+        let mut obj = BTreeMap::new();
+        obj.insert("source_file".to_string(), Value::Str(self.source_file));
+        obj.insert("slowest_units".to_string(), Value::Array(units));
+        Value::Object(obj)
+    }
+
+    /// Formats a human-readable summary of the slowest build units.
+    #[must_use]
+    pub fn render_human(&self) -> String {
+        let mut out = format!("=== Slowest Build Units ({}) ===\n", self.source_file);
+        for u in &self.slowest_units {
+            let dup_note = if u.is_duplicate_in_lock {
+                " [DUPLICATE IN Cargo.lock]"
+            } else {
+                ""
+            };
+            let _ = writeln!(
+                out,
+                "  {:>6} ms  {:<28} ({}){dup_note}",
+                u.duration_ms, u.name, u.target
+            );
+        }
+        out
+    }
 }
 
 /// Finds the latest `cargo-timing*.html` (honoring `CARGO_TARGET_DIR`) and parses slow units.

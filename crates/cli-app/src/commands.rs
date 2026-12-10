@@ -1,36 +1,31 @@
 //! Command handlers wiring CLI inputs to `core-*`, `pack-*`, `ai-harness`, and `mcp-server`.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
 
-use core_contract::json::{JsonStyle, Value, int_from_usize, to_json_string};
+use core_contract::json::{JsonStyle, Value, to_json_string};
 use core_contract::types::{Phase, Status, StrictMode};
-use core_ratchet::waiver::record_project_waiver;
-use core_receipt::builder::receipt_from_json;
-use core_receipt::diff::{diff_receipts, diff_to_json};
-use core_receipt::render::{
-    render_check, render_diff_human, render_gate_human, render_receipt_human,
-};
-use core_runner::pack::{LanguagePack, ProbeLevel};
+use core_receipt::render::{render_check, render_gate_human};
+use core_runner::pack::{LanguagePack, ProbeLevel, doctor_checks_to_json, render_doctor_human};
 use core_runner::runner::{
     ApplyMode, CheckOptions, GateOptions, ScanScope, run_check, run_doctor, run_gate, run_init,
 };
 use pack_go::GoPack;
 use pack_rust::RustPack;
-use pack_rust::deps::analyze_cargo_lock;
-use pack_rust::timings::analyze_build_timings;
 use pack_ts::TypeScriptPack;
 use pack_wire::WirePack;
 
 use crate::args::{CliOutput, Command, parse_args};
-use crate::commands_ai::{handle_ai_review_copy, handle_ai_sync, handle_mcp};
+use crate::cmd_ai::{handle_ai_crate_context, handle_ai_review_copy, handle_ai_sync};
+use crate::cmd_mcp::handle_mcp_action;
+use crate::cmd_receipt::{handle_inspect, handle_selftest, handle_waive};
+use crate::cmd_rust::{handle_deps, handle_timings};
 use crate::help::help_text;
 use crate::io_out::{write_err, write_out};
 
 /// Dispatches CLI arguments and returns POSIX-style exit code (`0` pass, `1` error, `2` failed check/gate/diff).
 #[must_use]
-pub fn dispatch(raw_args: &[String]) -> i32 {
+pub(crate) fn dispatch(raw_args: &[String]) -> i32 {
     let cmd = match parse_args(raw_args) {
         Ok(c) => c,
         Err(msg) => {
@@ -101,7 +96,14 @@ pub fn dispatch(raw_args: &[String]) -> i32 {
         Command::Timings { root, file, output } => handle_timings(&root, file.as_deref(), output),
         Command::AiSync { out, mode, output } => handle_ai_sync(&out, mode, output),
         Command::AiReviewCopy { output } => handle_ai_review_copy(output),
-        Command::Mcp => handle_mcp(),
+        Command::AiCrateContext {
+            root,
+            crate_name,
+            mode,
+            output,
+        } => handle_ai_crate_context(&root, crate_name.as_deref(), mode, output),
+        Command::Selftest { keep, output } => handle_selftest(keep, &packs, output),
+        Command::Mcp(action) => handle_mcp_action(action),
     }
 }
 
@@ -109,39 +111,12 @@ fn handle_doctor(root: &Path, packs: &[&dyn LanguagePack], output: CliOutput) ->
     let checks = run_doctor(root, packs);
     let has_blocking = checks.iter().any(|c| c.level == ProbeLevel::Blocking);
     if output == CliOutput::Json {
-        let items: Vec<Value> = checks
-            .into_iter()
-            .map(|c| {
-                let mut m = BTreeMap::new();
-                m.insert("name".to_string(), Value::Str(c.name));
-                let lvl = match c.level {
-                    ProbeLevel::Healthy => "healthy",
-                    ProbeLevel::Degraded => "degraded",
-                    ProbeLevel::Blocking => "blocking",
-                };
-                m.insert("level".to_string(), Value::Str(lvl.to_string()));
-                m.insert("observation".to_string(), Value::Str(c.observation));
-                m.insert("action".to_string(), Value::Str(c.action));
-                Value::Object(m)
-            })
-            .collect();
-        let mut obj = BTreeMap::new();
-        obj.insert("blocking".to_string(), Value::Bool(has_blocking));
-        obj.insert("checks".to_string(), Value::Array(items));
-        write_out(&to_json_string(&Value::Object(obj), JsonStyle::Pretty));
+        write_out(&to_json_string(
+            &doctor_checks_to_json(&checks),
+            JsonStyle::Pretty,
+        ));
     } else {
-        write_out("=== Environment Doctor ===\n");
-        for c in &checks {
-            let tag = match c.level {
-                ProbeLevel::Healthy => "OK      ",
-                ProbeLevel::Degraded => "OPTIONAL",
-                ProbeLevel::Blocking => "BLOCKING",
-            };
-            write_out(&format!("  [{tag}] {:<16} {}\n", c.name, c.observation));
-            if !c.action.is_empty() {
-                write_out(&format!("             Action: {}\n", c.action));
-            }
-        }
+        write_out(&render_doctor_human(&checks));
     }
     if has_blocking { 2 } else { 0 }
 }
@@ -261,236 +236,6 @@ fn handle_gate(
         }
         Err(err) => {
             write_err(&format!("Gate failed: {err}\n"));
-            1
-        }
-    }
-}
-
-fn handle_inspect(
-    root: &Path,
-    receipt_rel: &Path,
-    diff: Option<&(std::path::PathBuf, std::path::PathBuf)>,
-    output: CliOutput,
-) -> i32 {
-    if let Some((base_rel, head_rel)) = diff {
-        let base = match read_receipt(&root.join(base_rel), "base receipt") {
-            Ok(r) => r,
-            Err(msg) => {
-                write_err(&msg);
-                return 1;
-            }
-        };
-        let head = match read_receipt(&root.join(head_rel), "head receipt") {
-            Ok(r) => r,
-            Err(msg) => {
-                write_err(&msg);
-                return 1;
-            }
-        };
-        let result = diff_receipts(&base, &head);
-        if output == CliOutput::Json {
-            write_out(&diff_to_json(&result));
-        } else {
-            write_out(&render_diff_human(&result));
-        }
-        return if result.regressed { 2 } else { 0 };
-    }
-
-    let path = root.join(receipt_rel);
-    let raw = match fs::read_to_string(&path) {
-        Ok(s) => s,
-        Err(e) => {
-            write_err(&format!(
-                "Could not read receipt '{}': {e}. Run `deslop gate --receipt` first.\n",
-                path.display()
-            ));
-            return 1;
-        }
-    };
-    let receipt = match receipt_from_json(&raw) {
-        Ok(r) => r,
-        Err(e) => {
-            write_err(&format!(
-                "Malformed receipt: {e} Generate a valid receipt with `deslop gate --receipt <path>`.\n"
-            ));
-            return 1;
-        }
-    };
-    if output == CliOutput::Json {
-        write_out(&raw);
-    } else {
-        write_out(&render_receipt_human(&receipt));
-    }
-    0
-}
-
-fn read_receipt(
-    path: &Path,
-    label: &str,
-) -> Result<core_contract::types::VerificationReceipt, String> {
-    let raw = fs::read_to_string(path).map_err(|e| {
-        format!(
-            "Could not read {label} '{}': {e}. Generate a valid receipt with `deslop gate --receipt <path>`.\n",
-            path.display()
-        )
-    })?;
-    receipt_from_json(&raw).map_err(|e| {
-        format!(
-            "Invalid {label}: {e} Generate a valid receipt with `deslop gate --receipt <path>`.\n"
-        )
-    })
-}
-
-fn handle_waive(
-    root: &Path,
-    rule: &str,
-    reason: &str,
-    file: Option<&str>,
-    expires_on: Option<&str>,
-    packs: &[&dyn LanguagePack],
-    output: CliOutput,
-) -> i32 {
-    let known_core = core_scanner::rules::CORE_RULES.iter().any(|r| r.id == rule);
-    let known_pack = packs.iter().any(|p| p.rules().iter().any(|r| r.id == rule));
-    if !known_core && !known_pack {
-        write_err(&format!(
-            "Unknown rule '{rule}'. Run `deslop check` to see exact rule IDs emitted for your codebase.\n"
-        ));
-        return 1;
-    }
-
-    match record_project_waiver(root, rule, reason, file, expires_on) {
-        Ok(entry) => {
-            if output == CliOutput::Json {
-                let mut m = BTreeMap::new();
-                m.insert("rule".to_string(), Value::Str(entry.rule));
-                m.insert("reason".to_string(), Value::Str(entry.reason));
-                if let Some(f) = entry.file {
-                    m.insert("file".to_string(), Value::Str(f));
-                }
-                m.insert("added_at".to_string(), Value::Str(entry.added_at));
-                if let Some(exp) = entry.expires_on {
-                    m.insert("expires_on".to_string(), Value::Str(exp));
-                }
-                write_out(&to_json_string(&Value::Object(m), JsonStyle::Pretty));
-            } else {
-                write_out(&format!(
-                    "Recorded waiver for '{}' in .deslop/waivers.json.\nNote: active waivers mark verification receipts TAINTED until resolved.\n",
-                    entry.rule
-                ));
-            }
-            0
-        }
-        Err(err) => {
-            write_err(&format!("Waive rejected: {err}\n"));
-            1
-        }
-    }
-}
-
-fn handle_deps(root: &Path, output: CliOutput) -> i32 {
-    match analyze_cargo_lock(root) {
-        Ok(rep) => {
-            if output == CliOutput::Json {
-                let mut dups = BTreeMap::new();
-                for (name, vers) in rep.duplicate_crates {
-                    dups.insert(
-                        name,
-                        Value::Array(vers.into_iter().map(Value::Str).collect()),
-                    );
-                }
-                let tls: Vec<Value> = rep
-                    .native_tls_crates
-                    .into_iter()
-                    .map(|(name, version)| {
-                        let mut m = BTreeMap::new();
-                        m.insert("name".to_string(), Value::Str(name));
-                        m.insert("version".to_string(), Value::Str(version));
-                        Value::Object(m)
-                    })
-                    .collect();
-                let mut obj = BTreeMap::new();
-                obj.insert(
-                    "total_packages".to_string(),
-                    int_from_usize(rep.total_packages),
-                );
-                obj.insert("duplicate_crates".to_string(), Value::Object(dups));
-                obj.insert("native_tls_crates".to_string(), Value::Array(tls));
-                write_out(&to_json_string(&Value::Object(obj), JsonStyle::Pretty));
-            } else {
-                write_out(&format!(
-                    "=== Cargo.lock Dependency Audit ({} packages) ===\n",
-                    rep.total_packages
-                ));
-                if rep.duplicate_crates.is_empty() {
-                    write_out("  Duplicate versions: none\n");
-                } else {
-                    for (name, vers) in &rep.duplicate_crates {
-                        write_out(&format!("  [DUP] {name}: {}\n", vers.join(", ")));
-                    }
-                }
-                for (name, ver) in &rep.native_tls_crates {
-                    write_out(&format!(
-                        "  [TLS] {name} {ver} (native C TLS/OpenSSL dependency)\n"
-                    ));
-                }
-            }
-            0
-        }
-        Err(err) => {
-            write_err(&format!("Deps check failed: {err}\n"));
-            1
-        }
-    }
-}
-
-fn handle_timings(root: &Path, file: Option<&Path>, output: CliOutput) -> i32 {
-    match analyze_build_timings(root, file) {
-        Ok(rep) => {
-            if output == CliOutput::Json {
-                let units: Vec<Value> = rep
-                    .slowest_units
-                    .into_iter()
-                    .map(|u| {
-                        let mut m = BTreeMap::new();
-                        m.insert("name".to_string(), Value::Str(u.name));
-                        m.insert("target".to_string(), Value::Str(u.target));
-                        m.insert(
-                            "duration_ms".to_string(),
-                            Value::Int(i64::try_from(u.duration_ms).unwrap_or(i64::MAX)),
-                        );
-                        m.insert(
-                            "is_duplicate_in_lock".to_string(),
-                            Value::Bool(u.is_duplicate_in_lock),
-                        );
-                        Value::Object(m)
-                    })
-                    .collect();
-                let mut obj = BTreeMap::new();
-                obj.insert("source_file".to_string(), Value::Str(rep.source_file));
-                obj.insert("slowest_units".to_string(), Value::Array(units));
-                write_out(&to_json_string(&Value::Object(obj), JsonStyle::Pretty));
-            } else {
-                write_out(&format!(
-                    "=== Slowest Build Units ({}) ===\n",
-                    rep.source_file
-                ));
-                for u in &rep.slowest_units {
-                    let dup_note = if u.is_duplicate_in_lock {
-                        " [DUPLICATE IN Cargo.lock]"
-                    } else {
-                        ""
-                    };
-                    write_out(&format!(
-                        "  {:>6} ms  {:<28} ({}){dup_note}\n",
-                        u.duration_ms, u.name, u.target
-                    ));
-                }
-            }
-            0
-        }
-        Err(err) => {
-            write_err(&format!("Timings failed: {err}\n"));
             1
         }
     }

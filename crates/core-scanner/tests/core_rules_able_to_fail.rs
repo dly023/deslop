@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use core_contract::types::{FileScope, Lang, RepoConfig};
 use core_scanner::rules::{CORE_RULES, CoreScanOutput, scan_core};
-use core_scanner::walker::ScannedFile;
+use core_scanner::walker::new_scanned_file;
 
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -19,13 +19,7 @@ fn scan_single_rust(rel: &str, body: &str, max_lines: usize) -> Result<CoreScanO
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     fs::write(&full, body).map_err(|e| e.to_string())?;
-    let file = ScannedFile {
-        rel_path: rel.to_string(),
-        abs_path: full,
-        lang: Lang::Rust,
-        scope: FileScope::Production,
-        is_manifest: false,
-    };
+    let file = new_scanned_file(rel.to_string(), full, Lang::Rust, FileScope::Production);
     let cfg = RepoConfig {
         max_prod_file_lines: max_lines,
         ..RepoConfig::default()
