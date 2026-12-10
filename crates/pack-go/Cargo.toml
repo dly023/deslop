@@ -1,0 +1,15 @@
+[package]
+name = "pack-go"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+core-contract.workspace = true
+core-scanner.workspace = true
+core-runner.workspace = true
+
+[lints]
+workspace = true
