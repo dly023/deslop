@@ -149,16 +149,16 @@ pub fn run_check(
     let mut assumptions = CodeAssumptions::default();
 
     for pack in &enabled_packs {
-        for finding in pack.scan_static(&ctx) {
-            if !disabled.contains(finding.rule_id.as_str()) {
-                raw_findings.push(finding);
-            }
-        }
-        let pack_assump = pack.collect_assumptions(&ctx);
-        assumptions.allow_attributes += pack_assump.allow_attributes;
-        assumptions.unsafe_blocks += pack_assump.unsafe_blocks;
-        assumptions.ffi_externs += pack_assump.ffi_externs;
-        assumptions.inline_asm += pack_assump.inline_asm;
+        let scan = pack.scan_static(&ctx);
+        raw_findings.extend(
+            scan.findings
+                .into_iter()
+                .filter(|f| !disabled.contains(f.rule_id.as_str())),
+        );
+        assumptions.allow_attributes += scan.assumptions.allow_attributes;
+        assumptions.unsafe_blocks += scan.assumptions.unsafe_blocks;
+        assumptions.ffi_externs += scan.assumptions.ffi_externs;
+        assumptions.inline_asm += scan.assumptions.inline_asm;
     }
 
     let (project_waivers, mut waiver_file_findings) = load_project_waivers(root);

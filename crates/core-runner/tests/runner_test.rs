@@ -4,11 +4,9 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use core_contract::types::{
-    CodeAssumptions, Finding, Lang, Layer, Phase, RuleSpec, Status, StepResult,
-};
+use core_contract::types::{Lang, Layer, Phase, RuleSpec, Status, StepResult};
 use core_runner::pack::{
-    DoctorCheck, FailFastMode, GateContext, InitAction, LanguagePack, ScanContext,
+    DoctorCheck, FailFastMode, GateContext, InitAction, LanguagePack, PackScan, ScanContext,
 };
 use core_runner::runner::{GateOptions, run_gate};
 
@@ -28,11 +26,8 @@ impl LanguagePack for FakePack {
     fn detect(&self, root: &Path) -> bool {
         root.join("Cargo.toml").is_file()
     }
-    fn scan_static(&self, _ctx: &ScanContext<'_>) -> Vec<Finding> {
-        Vec::new()
-    }
-    fn collect_assumptions(&self, _ctx: &ScanContext<'_>) -> CodeAssumptions {
-        CodeAssumptions::default()
+    fn scan_static(&self, _ctx: &ScanContext<'_>) -> PackScan {
+        PackScan::default()
     }
     fn run_build_steps(&self, ctx: &GateContext<'_>) -> Vec<StepResult> {
         if ctx.skip_steps.iter().any(|s| s == "fake_step") {

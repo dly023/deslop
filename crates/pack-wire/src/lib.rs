@@ -6,8 +6,10 @@ pub mod scan_wire;
 use std::path::Path;
 
 use core_contract::config::load_repo_config;
-use core_contract::types::{CodeAssumptions, Finding, Lang, RuleSpec, StepResult};
-use core_runner::pack::{DoctorCheck, GateContext, InitAction, LanguagePack, ScanContext};
+use core_contract::types::{CodeAssumptions, Lang, RuleSpec, StepResult};
+use core_runner::pack::{
+    DoctorCheck, GateContext, InitAction, LanguagePack, PackScan, ScanContext,
+};
 
 /// Cross-language wire contract pack.
 #[derive(Debug, Clone, Copy, Default)]
@@ -34,12 +36,11 @@ impl LanguagePack for WirePack {
         has_backend && has_frontend
     }
 
-    fn scan_static(&self, ctx: &ScanContext<'_>) -> Vec<Finding> {
-        scan_wire::scan_wire_contracts(ctx.files, ctx.config)
-    }
-
-    fn collect_assumptions(&self, _ctx: &ScanContext<'_>) -> CodeAssumptions {
-        CodeAssumptions::default()
+    fn scan_static(&self, ctx: &ScanContext<'_>) -> PackScan {
+        PackScan {
+            findings: scan_wire::scan_wire_contracts(ctx.files, ctx.config),
+            assumptions: CodeAssumptions::default(),
+        }
     }
 
     fn run_build_steps(&self, _ctx: &GateContext<'_>) -> Vec<StepResult> {

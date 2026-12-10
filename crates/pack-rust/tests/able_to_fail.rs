@@ -43,7 +43,7 @@ fn scan_fixture(files: &[(&str, &str)]) -> Result<Vec<Finding>, String> {
         files: &discovered,
         config: &cfg,
     };
-    let findings = pack.scan_static(&ctx);
+    let findings = pack.scan_static(&ctx).findings;
     let _ = fs::remove_dir_all(&root);
     Ok(findings)
 }
@@ -394,4 +394,42 @@ fn sqlite_deferred_tx_ignores_non_rusqlite_transaction_methods() {
             .any(|f| f.rule_id == "RUST_SQLITE_DEFERRED_TX"),
         "expected RUST_SQLITE_DEFERRED_TX on rusqlite .transaction(): {bad_hits:?}"
     );
+}
+
+#[test]
+fn single_pass_scan_counts_production_assumptions_and_skips_test_regions() {
+    let dir = std::env::temp_dir().join(format!("deslop-assump-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("src/lib.rs"),
+        r#"#[allow(dead_code, reason = "fixture keeps unused helper for layout tests")]
+fn helper() {}
+pub fn raw(p: *const u8) -> u8 {
+    // SAFETY: caller guarantees p is valid for reads.
+    unsafe { *p }
+}
+#[cfg(test)]
+mod tests {
+    #[allow(dead_code)]
+    fn t() { unsafe {} }
+}
+"#,
+    )
+    .unwrap();
+
+    let cfg = RepoConfig::default();
+    let discovered = discover_files(&dir, &cfg);
+    let ctx = ScanContext {
+        root: &dir,
+        files: &discovered,
+        config: &cfg,
+    };
+    let scan = RustPack.scan_static(&ctx);
+    let _ = fs::remove_dir_all(&dir);
+
+    assert_eq!(scan.assumptions.allow_attributes, 1);
+    assert_eq!(scan.assumptions.unsafe_blocks, 1);
+    assert_eq!(scan.assumptions.ffi_externs, 0);
+    assert_eq!(scan.assumptions.inline_asm, 0);
 }

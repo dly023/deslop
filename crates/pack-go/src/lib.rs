@@ -12,9 +12,11 @@ use std::fs;
 use std::path::Path;
 
 use core_contract::hash::fnv1a_64_hex;
-use core_contract::types::{CodeAssumptions, FileScope, Finding, Lang, RuleSpec, StepResult};
+use core_contract::types::{CodeAssumptions, FileScope, Lang, RuleSpec, StepResult};
 use core_io::probe_tool;
-use core_runner::pack::{DoctorCheck, GateContext, InitAction, LanguagePack, ScanContext};
+use core_runner::pack::{
+    DoctorCheck, GateContext, InitAction, LanguagePack, PackScan, ScanContext,
+};
 
 /// Go verification pack.
 #[derive(Debug, Clone, Copy, Default)]
@@ -33,26 +35,26 @@ impl LanguagePack for GoPack {
         root.join("go.mod").is_file() || root.join("go.work").is_file()
     }
 
-    fn scan_static(&self, ctx: &ScanContext<'_>) -> Vec<Finding> {
+    fn scan_static(&self, ctx: &ScanContext<'_>) -> PackScan {
         let mut findings = scan_source::scan_go_sources(ctx.files);
         findings.extend(arch_boundary::check_go_arch_boundaries(ctx.root, ctx.files));
-        findings
-    }
 
-    fn collect_assumptions(&self, ctx: &ScanContext<'_>) -> CodeAssumptions {
-        let mut out = CodeAssumptions::default();
+        let mut assumptions = CodeAssumptions::default();
         for file in ctx.files {
             if file.lang != Lang::Go || file.is_manifest || file.scope != FileScope::Production {
                 continue;
             }
             if let Some(raw) = core_scanner::walker::read_file_text(file) {
-                out.allow_attributes += raw
+                assumptions.allow_attributes += raw
                     .lines()
                     .filter(|l| l.contains("//nolint") || l.contains("// nolint"))
                     .count();
             }
         }
-        out
+        PackScan {
+            findings,
+            assumptions,
+        }
     }
 
     fn collect_provenance(

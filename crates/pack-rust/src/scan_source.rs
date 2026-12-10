@@ -3,10 +3,11 @@
 use std::path::Path;
 
 use core_contract::types::{CodeAssumptions, FileScope, Finding, Lang};
+use core_runner::pack::PackScan;
 use core_scanner::walker::{ScannedFile, read_file_text};
 use rayon::prelude::*;
 
-use crate::ast::regions::{strip_rust_with_ast, strip_rust_with_parsed_ast};
+use crate::ast::regions::strip_rust_with_parsed_ast;
 use crate::ast::rules::collect_signature_findings;
 use crate::scan_checks::{
     check_unsafe_and_lint_attrs, has_piped_drain, has_sql_begin_deferred,
@@ -21,46 +22,30 @@ use crate::strip::{StrippedLine, has_macro_call, has_method_call, has_word};
 
 const CLONE_DENSITY_THRESHOLD: usize = 8;
 
-/// Scans all discovered `.rs` files in `files` across the 31 Rust source rules.
+/// Scans all discovered `.rs` files in `files` in a single pass, returning both
+/// D0 rule findings and production escape-hatch metrics (`PackScan`).
 #[must_use]
-pub fn scan_rust_sources(root: &Path, files: &[ScannedFile]) -> Vec<Finding> {
+pub fn scan_rust_sources(root: &Path, files: &[ScannedFile]) -> PackScan {
     let rust_files: Vec<&ScannedFile> = files
         .iter()
         .filter(|f| f.lang == Lang::Rust && !f.is_manifest)
         .collect();
 
-    if rust_files.len() >= 8 {
-        return rust_files
-            .par_iter()
-            .map(|file| scan_single_rust_file(root, file))
-            .collect::<Vec<Vec<Finding>>>()
-            .into_iter()
-            .flatten()
-            .collect();
-    }
-
-    let mut out = Vec::new();
-    for file in rust_files {
-        out.extend(scan_single_rust_file(root, file));
-    }
-    out
-}
-
-/// Counts production `#[allow]`, `unsafe`, `extern`, and inline assembly metrics in parallel.
-#[must_use]
-pub fn collect_rust_assumptions(files: &[ScannedFile]) -> CodeAssumptions {
-    files
+    rust_files
         .par_iter()
-        .filter(|file| {
-            file.lang == Lang::Rust && !file.is_manifest && file.scope == FileScope::Production
-        })
-        .filter_map(|file| read_file_text(file).map(count_file_assumptions))
-        .reduce(CodeAssumptions::default, merge_assumptions)
+        .map(|file| scan_single_rust_file(root, file))
+        .reduce(PackScan::default, merge_pack_scans)
 }
 
-fn count_file_assumptions(raw: &str) -> CodeAssumptions {
+fn merge_pack_scans(mut a: PackScan, b: PackScan) -> PackScan {
+    a.findings.extend(b.findings);
+    a.assumptions = merge_assumptions(a.assumptions, b.assumptions);
+    a
+}
+
+fn count_stripped_assumptions(stripped: &[StrippedLine]) -> CodeAssumptions {
     let mut assumptions = CodeAssumptions::default();
-    for line in strip_rust_with_ast(raw) {
+    for line in stripped {
         if line.in_test {
             continue;
         }
@@ -111,9 +96,9 @@ struct FileScanAccum {
     deflate_line: Option<(usize, String)>,
 }
 
-fn scan_single_rust_file(root: &Path, file: &ScannedFile) -> Vec<Finding> {
+fn scan_single_rust_file(root: &Path, file: &ScannedFile) -> PackScan {
     let Some(raw) = read_file_text(file) else {
-        return Vec::new();
+        return PackScan::default();
     };
     let raw_lines: Vec<&str> = raw.lines().collect();
     let parsed = syn::parse_file(raw).ok();
@@ -123,6 +108,11 @@ fn scan_single_rust_file(root: &Path, file: &ScannedFile) -> Vec<Finding> {
     collect_signature_findings(file, &raw_lines, &stripped, parsed.as_ref(), &mut findings);
 
     let is_prod = file.scope == FileScope::Production;
+    let assumptions = if is_prod {
+        count_stripped_assumptions(&stripped)
+    } else {
+        CodeAssumptions::default()
+    };
     let crate_kind = if is_prod && is_library_source(root, file) {
         CrateKind::Library
     } else {
@@ -163,7 +153,10 @@ fn scan_single_rust_file(root: &Path, file: &ScannedFile) -> Vec<Finding> {
     }
 
     append_file_level_findings(&meta, &accum, &mut findings);
-    findings
+    PackScan {
+        findings,
+        assumptions,
+    }
 }
 
 fn scan_idiom_and_panic_line(

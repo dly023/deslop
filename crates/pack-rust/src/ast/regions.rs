@@ -25,15 +25,8 @@ enum RegionKind {
     DropImpl,
 }
 
-/// Strips comments/literals and overrides `in_test`, `in_async_fn`, and `in_drop_impl`
-/// using `syn::parse_file`, falling back to pure lexical tracking if parsing fails.
-#[must_use]
-pub(crate) fn strip_rust_with_ast(raw: &str) -> Vec<StrippedLine> {
-    let parsed = syn::parse_file(raw).ok();
-    strip_rust_with_parsed_ast(raw, parsed.as_ref())
-}
-
-/// Reuses an optional pre-parsed `syn::File` to annotate `strip_rust_file` output.
+/// Reuses an optional pre-parsed `syn::File` to override `in_test`, `in_async_fn`,
+/// and `in_drop_impl` on `strip_rust_file` output, falling back lexically if `None`.
 #[must_use]
 pub(crate) fn strip_rust_with_parsed_ast(raw: &str, parsed: Option<&File>) -> Vec<StrippedLine> {
     let mut stripped = strip_rust_file(raw);
@@ -234,6 +227,11 @@ fn item_attrs(item: &Item) -> &[Attribute] {
 mod tests {
     use super::*;
 
+    fn strip_with_ast(src: &str) -> Vec<StrippedLine> {
+        let parsed = syn::parse_file(src).ok();
+        strip_rust_with_parsed_ast(src, parsed.as_ref())
+    }
+
     #[test]
     fn ast_regions_handle_cfg_not_test_and_custom_test_attrs() {
         let src = "\
@@ -259,7 +257,7 @@ impl std::ops::Drop for Guard {
     }
 }
 ";
-        let stripped = strip_rust_with_ast(src);
+        let stripped = strip_with_ast(src);
         assert!(!stripped[1].in_test, "cfg(not(test)) must remain prod");
         assert!(stripped[4].in_test, "#[tokio::test] must be marked in_test");
         assert!(
@@ -279,7 +277,7 @@ impl std::ops::Drop for Guard {
     #[test]
     fn ast_regions_fall_back_on_syntax_error() {
         let broken = "fn broken( {\n#[cfg(test)]\nmod tests {\nlet x = 1;\n}\n";
-        let ast_stripped = strip_rust_with_ast(broken);
+        let ast_stripped = strip_with_ast(broken);
         let lex_stripped = strip_rust_file(broken);
         assert_eq!(ast_stripped.len(), lex_stripped.len());
         assert_eq!(ast_stripped[3].in_test, lex_stripped[3].in_test);

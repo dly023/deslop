@@ -11,9 +11,11 @@ use std::fs;
 use std::path::Path;
 
 use core_contract::hash::fnv1a_64_hex;
-use core_contract::types::{CodeAssumptions, FileScope, Finding, Lang, RuleSpec, StepResult};
+use core_contract::types::{CodeAssumptions, FileScope, Lang, RuleSpec, StepResult};
 use core_io::probe_tool;
-use core_runner::pack::{DoctorCheck, GateContext, InitAction, LanguagePack, ScanContext};
+use core_runner::pack::{
+    DoctorCheck, GateContext, InitAction, LanguagePack, PackScan, ScanContext,
+};
 
 /// TypeScript verification pack.
 #[derive(Debug, Clone, Copy, Default)]
@@ -32,12 +34,9 @@ impl LanguagePack for TypeScriptPack {
         root.join("package.json").is_file() || root.join("tsconfig.json").is_file()
     }
 
-    fn scan_static(&self, ctx: &ScanContext<'_>) -> Vec<Finding> {
-        scan_source::scan_ts_sources(ctx.files)
-    }
-
-    fn collect_assumptions(&self, ctx: &ScanContext<'_>) -> CodeAssumptions {
-        let mut out = CodeAssumptions::default();
+    fn scan_static(&self, ctx: &ScanContext<'_>) -> PackScan {
+        let findings = scan_source::scan_ts_sources(ctx.files);
+        let mut assumptions = CodeAssumptions::default();
         for file in ctx.files {
             if file.lang != Lang::TypeScript
                 || file.is_manifest
@@ -46,7 +45,7 @@ impl LanguagePack for TypeScriptPack {
                 continue;
             }
             if let Some(raw) = core_scanner::walker::read_file_text(file) {
-                out.allow_attributes += raw
+                assumptions.allow_attributes += raw
                     .lines()
                     .filter(|l| {
                         l.contains("@ts-ignore")
@@ -57,7 +56,10 @@ impl LanguagePack for TypeScriptPack {
                     .count();
             }
         }
-        out
+        PackScan {
+            findings,
+            assumptions,
+        }
     }
 
     fn collect_provenance(

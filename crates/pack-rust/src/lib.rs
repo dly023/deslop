@@ -20,9 +20,11 @@ use std::fs;
 use std::path::Path;
 
 use core_contract::hash::fnv1a_64_hex;
-use core_contract::types::{CodeAssumptions, Finding, Lang, RuleSpec, StepResult};
+use core_contract::types::{Lang, RuleSpec, StepResult};
 use core_io::probe_tool;
-use core_runner::pack::{DoctorCheck, GateContext, InitAction, LanguagePack, ScanContext};
+use core_runner::pack::{
+    DoctorCheck, GateContext, InitAction, LanguagePack, PackScan, ScanContext,
+};
 
 /// Rust verification pack.
 #[derive(Debug, Clone, Copy, Default)]
@@ -41,14 +43,11 @@ impl LanguagePack for RustPack {
         root.join("Cargo.toml").is_file()
     }
 
-    fn scan_static(&self, ctx: &ScanContext<'_>) -> Vec<Finding> {
-        let mut findings = scan_source::scan_rust_sources(ctx.root, ctx.files);
-        findings.extend(scan_manifest::scan_cargo_manifests(ctx.root, ctx.files));
-        findings
-    }
-
-    fn collect_assumptions(&self, ctx: &ScanContext<'_>) -> CodeAssumptions {
-        scan_source::collect_rust_assumptions(ctx.files)
+    fn scan_static(&self, ctx: &ScanContext<'_>) -> PackScan {
+        let mut scan = scan_source::scan_rust_sources(ctx.root, ctx.files);
+        scan.findings
+            .extend(scan_manifest::scan_cargo_manifests(ctx.root, ctx.files));
+        scan
     }
 
     fn collect_provenance(

@@ -20,6 +20,15 @@ pub struct ScanContext<'a> {
     pub config: &'a RepoConfig,
 }
 
+/// Single-pass D0 output of one pack: findings plus production escape-hatch counts gathered from the same scan.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PackScan {
+    /// Static findings emitted by the pack's D0 rules.
+    pub findings: Vec<Finding>,
+    /// `#[allow]`, `unsafe`, FFI, and inline-asm counts from production code.
+    pub assumptions: CodeAssumptions,
+}
+
 /// Execution mode for `deslop gate --fail-fast`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailFastMode {
@@ -101,11 +110,8 @@ pub trait LanguagePack: Send + Sync {
     /// Returns true if `root` contains projects belonging to this pack.
     fn detect(&self, root: &Path) -> bool;
 
-    /// Runs fast deterministic D0 static checks across discovered files.
-    fn scan_static(&self, ctx: &ScanContext<'_>) -> Vec<Finding>;
-
-    /// Counts escape hatches (waivers, `#[allow]`, `unsafe`, FFI, asm) in production code.
-    fn collect_assumptions(&self, ctx: &ScanContext<'_>) -> CodeAssumptions;
+    /// Runs fast deterministic D0 static checks in one pass, returning findings and production escape-hatch counts together.
+    fn scan_static(&self, ctx: &ScanContext<'_>) -> PackScan;
 
     /// Discovers lockfile hashes and compiler toolchain versions for receipt attribution.
     fn collect_provenance(

@@ -41,7 +41,7 @@ fn scan_go_fixture(files: &[(&str, &str)]) -> Result<Vec<Finding>, String> {
         files: &discovered,
         config: &cfg,
     };
-    let findings = pack.scan_static(&ctx);
+    let findings = pack.scan_static(&ctx).findings;
     let _ = fs::remove_dir_all(&root);
     Ok(findings)
 }

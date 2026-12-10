@@ -33,7 +33,7 @@ fn scan_wire_fixture(files: &[(&str, &str)], cfg: RepoConfig) -> Result<Vec<Find
         files: &discovered,
         config: &cfg,
     };
-    let findings = pack.scan_static(&ctx);
+    let findings = pack.scan_static(&ctx).findings;
     let _ = fs::remove_dir_all(&root);
     Ok(findings)
 }
