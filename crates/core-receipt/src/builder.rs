@@ -213,6 +213,7 @@ mod tests {
         });
 
         assert!(!receipt.tainted);
+        assert!(!receipt.git_dirty);
         assert_eq!(receipt.status, Status::Pass);
         assert_eq!(receipt.tests.passed, 47);
         let serialized = receipt_to_json(&receipt).unwrap();
@@ -250,6 +251,35 @@ mod tests {
             audit: AuditSummary::default(),
         });
         assert!(receipt.tainted);
+        assert!(receipt.git_dirty);
         assert_eq!(receipt.taint_reasons.len(), 3);
+    }
+
+    #[test]
+    fn expired_waivers_unsafe_ffi_and_inline_asm_each_taint_receipt() {
+        let receipt = build_receipt(ReceiptInput {
+            generated_at: "2026-12-10T10:00:00Z".to_string(),
+            git_head: Some("abc1234".to_string()),
+            git_dirty: GitDirtyState::Clean,
+            toolchain_versions: BTreeMap::new(),
+            lockfile_hashes: BTreeMap::new(),
+            steps: Vec::new(),
+            skipped_steps: Vec::new(),
+            assumptions: CodeAssumptions {
+                expired_waivers: 1,
+                unsafe_blocks: 2,
+                ffi_externs: 1,
+                inline_asm: 1,
+                ..CodeAssumptions::default()
+            },
+            audit: AuditSummary::default(),
+        });
+        assert!(receipt.tainted);
+        assert!(!receipt.git_dirty);
+        assert_eq!(receipt.taint_reasons.len(), 4);
+        assert!(receipt.taint_reasons.iter().any(|r| r.contains("expired")));
+        assert!(receipt.taint_reasons.iter().any(|r| r.contains("unsafe")));
+        assert!(receipt.taint_reasons.iter().any(|r| r.contains("extern")));
+        assert!(receipt.taint_reasons.iter().any(|r| r.contains("assembly")));
     }
 }

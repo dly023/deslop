@@ -2,3 +2,4 @@
 .deslop/
 *.orig
 .DS_Store
+mutants.out*/

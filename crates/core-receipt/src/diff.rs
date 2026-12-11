@@ -201,7 +201,7 @@ fn collect_test_and_audit_regressions(
             deltas.warnings_delta
         ));
     }
-    if base.tests.passed > 0 && head.tests.passed < base.tests.passed {
+    if head.tests.passed < base.tests.passed {
         let dropped = base.tests.passed.saturating_sub(head.tests.passed);
         regression_reasons.push(format!(
             "Passing test count shrank by -{dropped} ({} -> {}). Restore deleted tests or explain intentional removals.",
@@ -330,5 +330,81 @@ mod tests {
 
         let same = diff_receipts(&base, &mk(20, 0));
         assert!(!same.regressed);
+
+        let json_str = diff_to_json(&diff_shrink);
+        let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
+        assert_eq!(parsed["regressed"], true);
+        assert_eq!(parsed["tests_passed_delta"], -5);
+        assert!(!parsed["regression_reasons"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn diff_ignores_metric_improvements_and_already_tainted_base() {
+        use core_contract::types::{Layer, Status, StepResult};
+
+        let degraded_step = |name: &str| StepResult {
+            name: name.to_string(),
+            layer: Layer::BuildD1,
+            status: Status::Degraded,
+            duration_ms: 1,
+            summary: "missing".to_string(),
+            details: Vec::new(),
+            test_counts: None,
+        };
+        let base = build_receipt(ReceiptInput {
+            generated_at: "2026-12-10T10:00:00Z".to_string(),
+            git_head: Some("aaa".to_string()),
+            git_dirty: GitDirtyState::Dirty,
+            toolchain_versions: BTreeMap::new(),
+            lockfile_hashes: BTreeMap::new(),
+            steps: vec![degraded_step("cargo_deny")],
+            skipped_steps: vec!["rust_audit".to_string()],
+            assumptions: CodeAssumptions {
+                waived_count: 2,
+                expired_waivers: 2,
+                allow_attributes: 2,
+                unsafe_blocks: 2,
+                ffi_externs: 2,
+                inline_asm: 2,
+                project_waivers: Vec::new(),
+            },
+            audit: AuditSummary {
+                files_scanned: 5,
+                errors: 2,
+                warnings: 2,
+                waived_count: 2,
+                stale_waivers: 0,
+                score: 80,
+                duration_ms: 5,
+            },
+        });
+        let head = build_receipt(ReceiptInput {
+            generated_at: "2026-12-10T10:05:00Z".to_string(),
+            git_head: Some("bbb".to_string()),
+            git_dirty: GitDirtyState::Dirty,
+            toolchain_versions: BTreeMap::new(),
+            lockfile_hashes: BTreeMap::new(),
+            steps: Vec::new(),
+            skipped_steps: Vec::new(),
+            assumptions: CodeAssumptions::default(),
+            audit: AuditSummary {
+                files_scanned: 5,
+                errors: 0,
+                warnings: 0,
+                waived_count: 0,
+                stale_waivers: 0,
+                score: 100,
+                duration_ms: 5,
+            },
+        });
+        assert!(base.tainted);
+        assert!(head.tainted);
+        let diff = diff_receipts(&base, &head);
+        assert!(!diff.regressed);
+        assert!(diff.regression_reasons.is_empty());
+        assert_eq!(diff.waived_delta, -2);
+        assert_eq!(diff.unsafe_blocks_delta, -2);
+        assert_eq!(diff.errors_delta, -2);
+        assert_eq!(diff.warnings_delta, -2);
     }
 }

@@ -229,4 +229,91 @@ mod tests {
         assert_eq!(tightened.counts["RUST_PROD_UNWRAP"]["src/a.rs"], 1);
         assert!(!tightened.counts["RUST_PROD_UNWRAP"].contains_key("src/b.rs"));
     }
+
+    #[test]
+    fn ratchet_distinguishes_equal_from_regression_and_checks_suspect_drop_conjunction() {
+        let baseline = RatchetBaseline {
+            schema_version: 1,
+            counts: BTreeMap::from([
+                (
+                    "RUST_PROD_UNWRAP".to_string(),
+                    BTreeMap::from([
+                        ("src/equal.rs".to_string(), 2),
+                        ("src/zero.rs".to_string(), 0),
+                        ("src/degraded_small.rs".to_string(), 2),
+                    ]),
+                ),
+                (
+                    "RUST_CLONE_HEAVY".to_string(),
+                    BTreeMap::from([("src/clean_big.rs".to_string(), 3)]),
+                ),
+            ]),
+        };
+        let existing = BTreeSet::from([
+            "src/equal.rs".to_string(),
+            "src/zero.rs".to_string(),
+            "src/degraded_small.rs".to_string(),
+            "src/clean_big.rs".to_string(),
+        ]);
+        let degraded = BTreeSet::from(["RUST_PROD_UNWRAP".to_string()]);
+        let current = BTreeMap::from([(
+            "RUST_PROD_UNWRAP".to_string(),
+            BTreeMap::from([
+                ("src/equal.rs".to_string(), 2),
+                ("src/zero.rs".to_string(), 0),
+                ("src/degraded_small.rs".to_string(), 0),
+            ]),
+        )]);
+
+        let ok = evaluate_ratchet(&baseline, &current, &existing, &degraded);
+        assert!(!ok.failed);
+        assert!(ok.regressions.is_empty());
+        assert!(ok.warnings.is_empty());
+        assert_eq!(
+            ok.graduated_to_zero,
+            vec![
+                (
+                    "RUST_CLONE_HEAVY".to_string(),
+                    "src/clean_big.rs".to_string()
+                ),
+                (
+                    "RUST_PROD_UNWRAP".to_string(),
+                    "src/degraded_small.rs".to_string()
+                ),
+            ]
+        );
+
+        let mut regressed = current;
+        regressed
+            .get_mut("RUST_PROD_UNWRAP")
+            .unwrap()
+            .insert("src/equal.rs".to_string(), 3);
+        let fail = evaluate_ratchet(&baseline, &regressed, &existing, &degraded);
+        assert!(fail.failed);
+        assert_eq!(fail.regressions.len(), 1);
+    }
+
+    #[test]
+    fn baseline_json_roundtrip_defaults_schema_version_and_rejects_bad_shapes() {
+        let baseline = RatchetBaseline {
+            schema_version: 1,
+            counts: BTreeMap::from([(
+                "RUST_PROD_UNWRAP".to_string(),
+                BTreeMap::from([("src/lib.rs".to_string(), 2)]),
+            )]),
+        };
+        let json = serialize_baseline_json(&baseline);
+        let parsed = parse_baseline_json(&json).unwrap();
+        assert_eq!(parsed, baseline);
+
+        let zero_ver = parse_baseline_json(r#"{"schema_version": 0, "counts": {}}"#).unwrap();
+        assert_eq!(zero_ver.schema_version, 1);
+
+        let v2 = parse_baseline_json(r#"{"schema_version": 2, "counts": {}}"#).unwrap();
+        assert_eq!(v2.schema_version, 2);
+
+        assert!(parse_baseline_json("[]").is_err());
+        assert!(parse_baseline_json("not json").is_err());
+        assert!(parse_baseline_json(r#"{"schema_version": 1}"#).is_err());
+    }
 }

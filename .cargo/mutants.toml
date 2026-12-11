@@ -1,0 +1,9 @@
+examine_globs = [
+  "crates/core-receipt/src/builder.rs",
+  "crates/core-receipt/src/diff.rs",
+  "crates/core-ratchet/src/ratchet.rs",
+  "crates/core-ratchet/src/waiver.rs",
+  "crates/core-ratchet/src/reason.rs",
+  "crates/pack-rust/src/ast/*.rs",
+]
+timeout_multiplier = 3.0

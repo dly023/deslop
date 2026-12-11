@@ -76,9 +76,12 @@ mod tests {
 
     #[test]
     fn accepts_substantive_technical_reasons() {
-        assert!(
-            validate_reason("Bounded by protocol frame max size of 64 KiB before allocation")
-                .is_ok()
-        );
+        let valid = "Bounded by protocol frame max size of 64 KiB before allocation";
+        assert!(validate_reason(valid).is_ok());
+        assert!(!is_trivial_reason(valid));
+
+        // Boundary around MIN_REASON_CHARS (12)
+        assert!(validate_reason("bounds chec").is_err());
+        assert!(validate_reason("bounds check").is_ok());
     }
 }

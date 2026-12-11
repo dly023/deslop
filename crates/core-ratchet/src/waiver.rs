@@ -301,4 +301,131 @@ mod tests {
                 .any(|f| f.rule_id == "CORE_STALE_WAIVER")
         );
     }
+
+    #[test]
+    fn inline_waiver_matches_same_or_next_line_with_matching_rule_and_file() {
+        let files = BTreeSet::from(["src/lib.rs".to_string(), "src/other.rs".to_string()]);
+        let inline = vec![InlineWaiver {
+            rule: "RUST_PROD_UNWRAP".to_string(),
+            file: "src/lib.rs".to_string(),
+            line: 10,
+            reason: "Guarded by explicit non-empty check immediately above".to_string(),
+        }];
+        let findings = vec![
+            sample_finding("RUST_PROD_UNWRAP", "src/lib.rs", 10),
+            sample_finding("RUST_PROD_UNWRAP", "src/lib.rs", 11),
+            sample_finding("RUST_PROD_UNWRAP", "src/lib.rs", 9),
+            sample_finding("RUST_PROD_UNWRAP", "src/lib.rs", 12),
+            sample_finding("RUST_PROD_UNWRAP", "src/other.rs", 10),
+            sample_finding("RUST_PROD_EXPECT", "src/lib.rs", 10),
+        ];
+
+        let out = apply_waivers(findings, &[], &inline, &files, "2026-02-02");
+        assert_eq!(out.waived_count, 2);
+        assert_eq!(out.active_findings.len(), 4);
+        assert!(
+            out.active_findings
+                .iter()
+                .any(|f| f.file == "src/lib.rs" && f.line == 9)
+        );
+        assert!(
+            !out.active_findings
+                .iter()
+                .any(|f| f.file == "src/lib.rs" && f.line == 11)
+        );
+    }
+
+    #[test]
+    fn project_waivers_scope_by_rule_and_file_and_detect_missing_files() {
+        let waivers = vec![
+            Waiver {
+                rule: "RUST_PROD_UNWRAP".to_string(),
+                reason: "Legacy CLI argument lookup checked during startup".to_string(),
+                file: Some("src/lib.rs".to_string()),
+                added_at: "2026-01-01T00:00:00Z".to_string(),
+                expires_on: Some("2026-12-31".to_string()),
+            },
+            Waiver {
+                rule: "RUST_PROD_EXPECT".to_string(),
+                reason: "Static regex tables compiled once with validated literals".to_string(),
+                file: None,
+                added_at: "2026-01-01T00:00:00Z".to_string(),
+                expires_on: None,
+            },
+            Waiver {
+                rule: "RUST_PROD_UNWRAP".to_string(),
+                reason: "Legacy module pending deletion after refactor".to_string(),
+                file: Some("src/deleted.rs".to_string()),
+                added_at: "2026-01-01T00:00:00Z".to_string(),
+                expires_on: None,
+            },
+        ];
+        let files = BTreeSet::from(["src/lib.rs".to_string(), "src/other.rs".to_string()]);
+        let findings = vec![
+            sample_finding("RUST_PROD_UNWRAP", "src/lib.rs", 5),
+            sample_finding("RUST_PROD_UNWRAP", "src/other.rs", 5),
+            sample_finding("RUST_PROD_EXPECT", "src/other.rs", 12),
+            sample_finding("RUST_PANIC_IN_LIB", "src/lib.rs", 8),
+        ];
+
+        let out = apply_waivers(findings, &waivers, &[], &files, "2026-02-02");
+        assert_eq!(out.waived_count, 2);
+        assert_eq!(out.expired_waivers, 0);
+        assert_eq!(out.stale_waivers, 1);
+        assert_eq!(out.active_findings.len(), 3);
+        assert!(
+            out.active_findings
+                .iter()
+                .any(|f| f.rule_id == "RUST_PROD_UNWRAP" && f.file == "src/other.rs")
+        );
+        assert!(
+            out.active_findings
+                .iter()
+                .any(|f| f.rule_id == "CORE_STALE_WAIVER" && f.what.contains("missing file"))
+        );
+    }
+
+    #[test]
+    fn record_project_waiver_validates_dates_and_normalizes_optional_fields() {
+        let tmp = std::env::temp_dir().join(format!("deslop-waiver-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let bad_date = record_project_waiver(
+            &tmp,
+            "RUST_PROD_UNWRAP",
+            "Validated invariant checked immediately before slice index",
+            Some("src/lib.rs"),
+            Some("not-a-date"),
+        );
+        assert!(bad_date.is_err());
+
+        let first = record_project_waiver(
+            &tmp,
+            "RUST_PROD_UNWRAP",
+            "Validated invariant checked immediately before slice index",
+            Some(" src/lib.rs "),
+            Some("2026-12-31"),
+        )
+        .unwrap();
+        assert_eq!(first.file.as_deref(), Some("src/lib.rs"));
+        assert_eq!(first.expires_on.as_deref(), Some("2026-12-31"));
+
+        let second = record_project_waiver(
+            &tmp,
+            "RUST_PROD_EXPECT",
+            "Compile-time regex constant verified by unit tests",
+            Some("   "),
+            None,
+        )
+        .unwrap();
+        assert_eq!(second.file, None);
+        assert_eq!(second.expires_on, None);
+
+        let (loaded, errs) = load_project_waivers(&tmp);
+        assert!(errs.is_empty());
+        assert_eq!(loaded.len(), 2);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }
