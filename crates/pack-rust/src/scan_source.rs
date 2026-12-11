@@ -7,6 +7,7 @@ use core_runner::pack::PackScan;
 use core_scanner::walker::{ScannedFile, read_file_text};
 use rayon::prelude::*;
 
+use crate::ast::async_rules::collect_async_findings;
 use crate::ast::regions::strip_rust_with_parsed_ast;
 use crate::ast::rules::collect_signature_findings;
 use crate::scan_checks::{
@@ -83,9 +84,16 @@ enum CrateKind {
     Other,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ParseMode {
+    Ast,
+    Lexical,
+}
+
 struct FileScanMeta<'a> {
     file: &'a ScannedFile,
     crate_kind: CrateKind,
+    parse_mode: ParseMode,
     full_code: &'a str,
 }
 
@@ -124,9 +132,23 @@ fn scan_single_rust_file(root: &Path, file: &ScannedFile) -> PackScan {
         .map(|l| l.code.as_str())
         .collect::<Vec<_>>()
         .join("\n");
+    let parse_mode = if let Some(ast_file) = &parsed {
+        collect_async_findings(
+            file,
+            &raw_lines,
+            &stripped,
+            ast_file,
+            &full_code,
+            &mut findings,
+        );
+        ParseMode::Ast
+    } else {
+        ParseMode::Lexical
+    };
     let meta = FileScanMeta {
         file,
         crate_kind,
+        parse_mode,
         full_code: &full_code,
     };
     let mut accum = FileScanAccum::default();
@@ -222,7 +244,9 @@ fn scan_idiom_and_panic_line(
     {
         findings.push(make_finding("RUST_PRINTLN_IN_LIB", file, line_no, raw_line));
     }
-    if has_std_mutex_across_await(stripped, idx, meta.full_code) {
+    if meta.parse_mode == ParseMode::Lexical
+        && has_std_mutex_across_await(stripped, idx, meta.full_code)
+    {
         findings.push(make_finding(
             "RUST_MUTEX_ACROSS_AWAIT",
             file,
@@ -230,7 +254,10 @@ fn scan_idiom_and_panic_line(
             raw_line,
         ));
     }
-    if line.in_async_fn && is_blocking_call(code, meta.full_code) {
+    if meta.parse_mode == ParseMode::Lexical
+        && line.in_async_fn
+        && is_blocking_call(code, meta.full_code)
+    {
         findings.push(make_finding(
             "RUST_BLOCKING_IN_ASYNC",
             file,
