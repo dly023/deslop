@@ -1,5 +1,8 @@
 //! Canonical catalog of all 36 Rust static D0 rules with self-explanatory descriptions.
 
+mod probes;
+pub use probes::RUST_PROBES;
+
 use core_contract::types::{Lang, Layer, RuleSpec, Severity};
 
 /// All 36 Rust D0 rules (31 source rules + 5 `Cargo.toml` manifest rules).

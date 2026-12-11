@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use core_contract::types::{
-    AuditSummary, CodeAssumptions, Lang, Status, TestCounts, VerificationReceipt,
+    AuditSummary, CodeAssumptions, Lang, RuleProbe, Status, TestCounts, VerificationReceipt,
 };
 use core_receipt::diff::diff_receipts;
 use serde_json::{Map, Value, json};
@@ -154,6 +154,11 @@ pub fn run_selftest(packs: &[&dyn LanguagePack], keep: SelftestKeepMode) -> Self
         }
         rows.push(run_planted_fixture(&scratch, fixture, packs));
     }
+    for pack in packs {
+        for probe in pack.rule_probes() {
+            rows.push(run_pack_probe(&scratch, *pack, probe, packs));
+        }
+    }
     rows.push(run_receipt_regression_probe());
     rows.push(run_test_shrink_probe());
 
@@ -215,71 +220,121 @@ fn run_planted_fixture(
         opts.lang_filter = Some(fixture.lang);
     }
 
-    let bad_caught = match run_check(&bad_dir, &opts, packs) {
-        Ok(rep) => rep
-            .findings
-            .iter()
-            .any(|f| f.rule_id == fixture.expected_rule),
+    evaluate_probe_pair(
+        fixture.id,
+        fixture.lang.as_str(),
+        fixture.expected_rule,
+        &bad_dir,
+        &good_dir,
+        &opts,
+        packs,
+    )
+}
+
+fn run_pack_probe(
+    scratch_root: &Path,
+    pack: &dyn LanguagePack,
+    probe: &RuleProbe,
+    packs: &[&dyn LanguagePack],
+) -> SelftestRow {
+    let case_dir = scratch_root.join(probe.rule_id);
+    let bad_dir = case_dir.join("broken");
+    let good_dir = case_dir.join("clean");
+    let lang = pack.lang();
+    if let Err(err) = write_probe_tree(&bad_dir, probe.bad_files)
+        .and_then(|()| write_probe_tree(&good_dir, probe.good_files))
+    {
+        return SelftestRow {
+            id: probe.rule_id,
+            lang: lang.as_str(),
+            expected_check: probe.rule_id,
+            outcome: SelftestOutcome::Missed,
+            detail: format!("Failed writing probe files: {err}"),
+        };
+    }
+
+    let mut opts = CheckOptions::default_now();
+    opts.lang_filter = Some(lang);
+    evaluate_probe_pair(
+        probe.rule_id,
+        lang.as_str(),
+        probe.rule_id,
+        &bad_dir,
+        &good_dir,
+        &opts,
+        packs,
+    )
+}
+
+fn evaluate_probe_pair(
+    id: &'static str,
+    lang: &'static str,
+    expected_rule: &'static str,
+    bad_dir: &Path,
+    good_dir: &Path,
+    opts: &CheckOptions,
+    packs: &[&dyn LanguagePack],
+) -> SelftestRow {
+    let bad_caught = match run_check(bad_dir, opts, packs) {
+        Ok(rep) => rep.findings.iter().any(|f| f.rule_id == expected_rule),
         Err(err) => {
             return SelftestRow {
-                id: fixture.id,
-                lang: fixture.lang.as_str(),
-                expected_check: fixture.expected_rule,
+                id,
+                lang,
+                expected_check: expected_rule,
                 outcome: SelftestOutcome::Missed,
                 detail: format!("Check errored on broken fixture: {err}"),
             };
         }
     };
-
     if !bad_caught {
         return SelftestRow {
-            id: fixture.id,
-            lang: fixture.lang.as_str(),
-            expected_check: fixture.expected_rule,
+            id,
+            lang,
+            expected_check: expected_rule,
             outcome: SelftestOutcome::Missed,
-            detail: format!(
-                "Broken fixture did not emit expected rule '{}'.",
-                fixture.expected_rule
-            ),
+            detail: format!("Broken fixture did not emit expected rule '{expected_rule}'."),
         };
     }
-
-    let good_false_fired = match run_check(&good_dir, &opts, packs) {
-        Ok(rep) => rep
-            .findings
-            .iter()
-            .any(|f| f.rule_id == fixture.expected_rule),
+    let good_false_fired = match run_check(good_dir, opts, packs) {
+        Ok(rep) => rep.findings.iter().any(|f| f.rule_id == expected_rule),
         Err(err) => {
             return SelftestRow {
-                id: fixture.id,
-                lang: fixture.lang.as_str(),
-                expected_check: fixture.expected_rule,
+                id,
+                lang,
+                expected_check: expected_rule,
                 outcome: SelftestOutcome::FalsePositive,
                 detail: format!("Check errored on clean fixture: {err}"),
             };
         }
     };
-
     if good_false_fired {
         return SelftestRow {
-            id: fixture.id,
-            lang: fixture.lang.as_str(),
-            expected_check: fixture.expected_rule,
+            id,
+            lang,
+            expected_check: expected_rule,
             outcome: SelftestOutcome::FalsePositive,
-            detail: format!(
-                "Clean baseline falsely triggered '{}'.",
-                fixture.expected_rule
-            ),
+            detail: format!("Clean baseline falsely triggered '{expected_rule}'."),
         };
     }
-
     SelftestRow {
-        id: fixture.id,
-        lang: fixture.lang.as_str(),
-        expected_check: fixture.expected_rule,
+        id,
+        lang,
+        expected_check: expected_rule,
         outcome: SelftestOutcome::Caught,
         detail: "Broken variant rejected; clean baseline passed with 0 findings.".to_string(),
     }
+}
+
+fn write_probe_tree(dir: &Path, files: &[(&str, &str)]) -> Result<(), String> {
+    for (rel, body) in files {
+        let full = dir.join(rel);
+        if let Some(p) = full.parent() {
+            fs::create_dir_all(p).map_err(|e| e.to_string())?;
+        }
+        fs::write(&full, body).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 fn write_fixture_tree(

@@ -207,6 +207,17 @@ pub struct RuleSpec {
     pub fix: &'static str,
 }
 
+/// Planted broken + clean fixture pair proving one rule fires on bad code and stays silent on clean code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RuleProbe {
+    /// Rule ID that must fire on `bad_files` and stay silent on `good_files`.
+    pub rule_id: &'static str,
+    /// Repo-relative `(path, contents)` files written for the broken variant (include manifests/config such as `deslop.toml` when needed).
+    pub bad_files: &'static [(&'static str, &'static str)],
+    /// Repo-relative `(path, contents)` files written for the clean variant.
+    pub good_files: &'static [(&'static str, &'static str)],
+}
+
 /// Concrete issue emitted during static or structural inspection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {

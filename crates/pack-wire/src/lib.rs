@@ -6,7 +6,7 @@ pub mod scan_wire;
 use std::path::Path;
 
 use core_contract::config::load_repo_config;
-use core_contract::types::{CodeAssumptions, Lang, RuleSpec, StepResult};
+use core_contract::types::{CodeAssumptions, Lang, RuleProbe, RuleSpec, StepResult};
 use core_runner::pack::{
     DoctorCheck, GateContext, InitAction, LanguagePack, PackScan, ScanContext,
 };
@@ -22,6 +22,10 @@ impl LanguagePack for WirePack {
 
     fn rules(&self) -> &'static [RuleSpec] {
         rules_catalog::WIRE_RULES
+    }
+
+    fn rule_probes(&self) -> &'static [RuleProbe] {
+        rules_catalog::WIRE_PROBES
     }
 
     fn detect(&self, root: &Path) -> bool {

@@ -1,4 +1,4 @@
-//! Built-in planted broken+clean fixture catalog for `deslop selftest`.
+//! Built-in core planted broken+clean fixture catalog for `deslop selftest`.
 
 use core_contract::types::Lang;
 
@@ -30,77 +30,5 @@ pub(crate) const PLANTED_FIXTURES: &[PlantedFixture] = &[
         manifest: Some(("Cargo.toml", "[package]\nname = \"demo\"\n")),
         bad_src: "// deslop:allow RUST_PROD_UNWRAP reason=\"fix\"\nfn main() {}\n",
         good_src: "// deslop:allow RUST_CLONE_DENSITY reason=\"Immutable config strings shared across CLI help builders\"\nfn main() {}\n",
-    },
-    PlantedFixture {
-        id: "rust-prod-unwrap",
-        lang: Lang::Rust,
-        expected_rule: "RUST_PROD_UNWRAP",
-        rel_file: "src/main.rs",
-        manifest: Some(("Cargo.toml", "[package]\nname = \"demo\"\n")),
-        bad_src: "fn f(v: Option<i32>) -> i32 { v.unwrap() }\n",
-        good_src: "fn f(v: Option<i32>) -> i32 { v.unwrap_or(0) }\n",
-    },
-    PlantedFixture {
-        id: "rust-poison-into-inner",
-        lang: Lang::Rust,
-        expected_rule: "RUST_POISON_INTO_INNER",
-        rel_file: "src/main.rs",
-        manifest: Some(("Cargo.toml", "[package]\nname = \"demo\"\n")),
-        bad_src: "use std::sync::Mutex;\nfn read(m: &Mutex<i32>) -> i32 { *m.lock().unwrap_or_else(|e| e.into_inner()) }\n",
-        good_src: "use std::sync::Mutex;\nfn read(m: &Mutex<i32>) -> Result<i32, &'static str> { m.lock().map(|g| *g).map_err(|_| \"poisoned\") }\n",
-    },
-    PlantedFixture {
-        id: "rust-deny-warnings",
-        lang: Lang::Rust,
-        expected_rule: "RUST_DENY_WARNINGS_IN_SRC",
-        rel_file: "src/main.rs",
-        manifest: Some(("Cargo.toml", "[package]\nname = \"demo\"\n")),
-        bad_src: "#![deny(warnings)]\nfn main() {}\n",
-        good_src: "#![forbid(unsafe_code)]\nfn main() {}\n",
-    },
-    PlantedFixture {
-        id: "rust-borrowed-owned-param",
-        lang: Lang::Rust,
-        expected_rule: "RUST_BORROWED_OWNED_PARAM",
-        rel_file: "src/main.rs",
-        manifest: Some(("Cargo.toml", "[package]\nname = \"demo\"\n")),
-        bad_src: "fn len(s: &String) -> usize { s.len() }\n",
-        good_src: "fn len(s: &str) -> usize { s.len() }\n",
-    },
-    PlantedFixture {
-        id: "rust-unjustified-ignore",
-        lang: Lang::Rust,
-        expected_rule: "RUST_UNJUSTIFIED_IGNORE_TEST",
-        rel_file: "tests/db.rs",
-        manifest: Some(("Cargo.toml", "[package]\nname = \"demo\"\n")),
-        bad_src: "#[test]\n#[ignore]\nfn db_roundtrip() {}\n",
-        good_src: "#[test]\n#[ignore = \"Requires live Postgres instance running on CI\"]\nfn db_roundtrip() {}\n",
-    },
-    PlantedFixture {
-        id: "go-ignored-error",
-        lang: Lang::Go,
-        expected_rule: "GO_IGNORED_ERROR",
-        rel_file: "pkg/store/save.go",
-        manifest: Some(("go.mod", "module example.com/demo\n\ngo 1.22\n")),
-        bad_src: "package store\nfunc Save() { _ = writeFile() }\n",
-        good_src: "package store\nfunc Save() error { return writeFile() }\n",
-    },
-    PlantedFixture {
-        id: "ts-explicit-any",
-        lang: Lang::TypeScript,
-        expected_rule: "TS_EXPLICIT_ANY",
-        rel_file: "src/index.ts",
-        manifest: Some(("package.json", "{\"name\":\"demo\"}\n")),
-        bad_src: "export const payload: any = 1;\n",
-        good_src: "export const payload: unknown = 1;\n",
-    },
-    PlantedFixture {
-        id: "wire-raw-rpc-call",
-        lang: Lang::CrossWire,
-        expected_rule: "WIRE_RAW_RPC_CALL",
-        rel_file: "src/ui/page.ts",
-        manifest: Some(("deslop.toml", "wire_client_dirs = [\"src/api\"]\n")),
-        bad_src: "export async function load() { return fetch(\"/api/users\"); }\n",
-        good_src: "export async function load(client: { listUsers: () => Promise<void> }) { return client.listUsers(); }\n",
     },
 ];

@@ -6,6 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use core_contract::config::load_repo_config;
 use core_contract::types::{Finding, RepoConfig};
 use core_runner::pack::{LanguagePack, ScanContext};
 use core_scanner::walker::discover_files;
@@ -13,14 +14,6 @@ use pack_rust::RustPack;
 use pack_rust::rules_catalog::RUST_RULES;
 
 static FIXTURE_SEQ: AtomicU64 = AtomicU64::new(0);
-
-struct RuleCase {
-    rule_id: &'static str,
-    rel_file: &'static str,
-    extra_file: Option<(&'static str, &'static str)>,
-    bad_src: &'static str,
-    good_src: &'static str,
-}
 
 fn scan_fixture(files: &[(&str, &str)]) -> Result<Vec<Finding>, String> {
     let seq = FIXTURE_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -35,7 +28,7 @@ fn scan_fixture(files: &[(&str, &str)]) -> Result<Vec<Finding>, String> {
         }
         fs::write(&full, body).map_err(|e| e.to_string())?;
     }
-    let cfg = RepoConfig::default();
+    let cfg = load_repo_config(&root)?;
     let discovered = discover_files(&root, &cfg);
     let pack = RustPack;
     let ctx = ScanContext {
@@ -50,295 +43,27 @@ fn scan_fixture(files: &[(&str, &str)]) -> Result<Vec<Finding>, String> {
 
 #[test]
 fn all_36_rust_rules_prove_able_to_fail_and_pass_clean() {
-    let cases: &[RuleCase] = &[
-        RuleCase {
-            rule_id: "RUST_PROD_UNWRAP",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "fn f(x: Option<i32>) -> i32 { x.unwrap() }",
-            good_src: "fn f(x: Option<i32>) -> i32 { x.unwrap_or(0) }",
-        },
-        RuleCase {
-            rule_id: "RUST_PROD_PANIC",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "fn f() { panic!(\"boom\"); }",
-            good_src: "fn f() -> Result<(), &'static str> { Err(\"bad state\") }",
-        },
-        RuleCase {
-            rule_id: "RUST_DROP_PANIC",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "struct G; impl Drop for G { fn drop(&mut self) { Some(1).unwrap(); } }",
-            good_src: "struct G; impl Drop for G { fn drop(&mut self) { let _x = 1; } }",
-        },
-        RuleCase {
-            rule_id: "RUST_DBG_OR_TODO",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "fn f(x: i32) -> i32 { dbg!(x) }",
-            good_src: "fn f(x: i32) -> i32 { x + 1 }",
-        },
-        RuleCase {
-            rule_id: "RUST_UNDOCUMENTED_UNSAFE",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "fn f() { unsafe { } }",
-            good_src: "fn f() {\n    // SAFETY: No pointer dereference or aliasing violation exists.\n    unsafe { }\n}",
-        },
-        RuleCase {
-            rule_id: "RUST_WEAK_SAFETY_COMMENT",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "fn f() {\n    // SAFETY: ok\n    unsafe { }\n}",
-            good_src: "fn f() {\n    // SAFETY: Slice index is bounds-checked immediately above this call.\n    unsafe { }\n}",
-        },
-        RuleCase {
-            rule_id: "RUST_ALLOW_WITHOUT_REASON",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "#[allow(clippy::too_many_lines)]\nfn f() {}",
-            good_src: "#[expect(clippy::too_many_lines, reason = \"State machine transition table stays readable together\")]\nfn f() {}",
-        },
-        RuleCase {
-            rule_id: "RUST_BROAD_ALLOW",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "#[allow(warnings)]\nfn f() {}",
-            good_src: "#[expect(dead_code, reason = \"Retained for Unix platform configuration parity\")]\nfn f() {}",
-        },
-        RuleCase {
-            rule_id: "RUST_TRIVIAL_LINT_REASON",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "#[expect(dead_code, reason = \"fix\")]\nfn f() {}",
-            good_src: "#[expect(dead_code, reason = \"Used by Windows backend only under conditional cfg\")]\nfn f() {}",
-        },
-        RuleCase {
-            rule_id: "RUST_PRINTLN_IN_LIB",
-            rel_file: "src/helpers.rs",
-            extra_file: Some(("Cargo.toml", "[package]\nname = \"mylib\"\n")),
-            bad_src: "pub fn f() { println!(\"hello\"); }",
-            good_src: "pub fn f() -> &'static str { \"hello\" }",
-        },
-        RuleCase {
-            rule_id: "RUST_RAW_BOOL_PARAM",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "fn save(force: bool) { let _ = force; }",
-            good_src: "enum Mode { Keep, Force } fn save(mode: Mode) { let _ = mode; }",
-        },
-        RuleCase {
-            rule_id: "RUST_BOX_DYN_ERROR_API",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "pub fn run() -> Result<(), Box<dyn std::error::Error>> { Ok(()) }",
-            good_src: "pub fn run() -> Result<(), String> { Ok(()) }",
-        },
-        RuleCase {
-            rule_id: "RUST_MUTEX_ACROSS_AWAIT",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "async fn work(m: &std::sync::Mutex<i32>) { let _g = m.lock(); fetch().await; }",
-            good_src: "async fn work(m: &std::sync::Mutex<i32>) { { let _g = m.lock(); } let _m = std::sync::Mutex::new(1); fetch().await; }",
-        },
-        RuleCase {
-            rule_id: "RUST_BLOCKING_IN_ASYNC",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "async fn work() { let _ = std::fs::read_to_string(\"a\"); }",
-            good_src: "async fn work() { let _v = 42; }\nfn load_sync() { let _ = std::fs::read_to_string(\"a\"); }",
-        },
-        RuleCase {
-            rule_id: "RUST_SILENT_ERROR_DROP",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "fn f() { let _ = tx.send(1); }",
-            good_src: "fn f() -> Result<(), String> { tx.send(1).map_err(|e| e.to_string()) }",
-        },
-        RuleCase {
-            rule_id: "RUST_TRANSMUTE",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "fn f(x: u32) -> i32 { std::mem::transmute(x) }",
-            good_src: "fn f(x: u32) -> i32 { i32::from_ne_bytes(x.to_ne_bytes()) }",
-        },
-        RuleCase {
-            rule_id: "RUST_UNBOUNDED_CHANNEL",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "fn f() { let (_tx, _rx) = tokio::sync::mpsc::unbounded_channel::<i32>(); }",
-            good_src: "fn f() { let (_tx, _rx) = tokio::sync::mpsc::channel::<i32>(64); }",
-        },
-        RuleCase {
-            rule_id: "RUST_UNREAD_PIPED_STDIO",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "fn f() { let _c = std::process::Command::new(\"ls\").stdout(std::process::Stdio::piped()).spawn(); }",
-            good_src: "fn f() { let _c = std::process::Command::new(\"ls\").stdin(std::process::Stdio::piped()).spawn(); let _o = std::process::Command::new(\"ls\").stdout(std::process::Stdio::piped()).spawn().map(|mut c| { let _ = c.stdout.take(); }); }",
-        },
-        RuleCase {
-            rule_id: "RUST_UNBOUNDED_DEFLATE",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "fn f(b: &[u8]) { let mut d = DeflateDecoder::new(b); let mut o = vec![]; d.read_to_end(&mut o); }",
-            good_src: "fn f(b: &[u8]) { let d = DeflateDecoder::new(b).take(1024); let mut o = vec![]; d.read_to_end(&mut o); }",
-        },
-        RuleCase {
-            rule_id: "RUST_SQLITE_DEFERRED_TX",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "fn f(conn: &Conn) { let _tx = conn.transaction(); let _s = \"BEGIN DEFERRED\"; }",
-            good_src: "fn has_sql_begin_deferred(conn: &Conn) { let _tx = conn.transaction_with_behavior(Immediate); }",
-        },
-        RuleCase {
-            rule_id: "RUST_UNCACHED_REGEX",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "fn f(s: &str) -> bool { Regex::new(\"abc\").is_ok() }",
-            good_src: "fn f() { static RE: OnceLock<Regex> = OnceLock::new(); let _ = &RE; }",
-        },
-        RuleCase {
-            rule_id: "RUST_WILDCARD_REEXPORT",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "pub use inner::*;",
-            good_src: "pub use inner::Widget;",
-        },
-        RuleCase {
-            rule_id: "RUST_MISSING_MOD_FILE",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "mod phantom_module;",
-            good_src: "mod phantom_module {}",
-        },
-        RuleCase {
-            rule_id: "RUST_CLONE_DENSITY",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "fn f(s: String) {\nlet _ = (s.clone(), s.clone(), s.clone(), s.clone(), s.clone(), s.clone(), s.clone(), s.clone());\n}",
-            good_src: "fn f(s: &str) { let _ = (s, s); }",
-        },
-        RuleCase {
-            rule_id: "RUST_UNPINNED_GIT_DEP",
-            rel_file: "Cargo.toml",
-            extra_file: None,
-            bad_src: "[package]\nname = \"demo\"\n[dependencies]\nfoo = { git = \"https://example.com/foo.git\" }",
-            good_src: "[package]\nname = \"demo\"\n[dependencies]\nfoo = { git = \"https://example.com/foo.git\", rev = \"abc1234\" }",
-        },
-        RuleCase {
-            rule_id: "RUST_WILDCARD_DEP_VERSION",
-            rel_file: "Cargo.toml",
-            extra_file: None,
-            bad_src: "[package]\nname = \"demo\"\n[dependencies]\nfoo = \"*\"",
-            good_src: "[package]\nname = \"demo\"\n[dependencies]\nfoo = \"1.0\"",
-        },
-        RuleCase {
-            rule_id: "RUST_TOKIO_FULL_IN_LIB",
-            rel_file: "Cargo.toml",
-            extra_file: Some(("src/lib.rs", "pub fn ok() {}")),
-            bad_src: "[package]\nname = \"demo\"\n[dependencies]\ntokio = { version = \"1\", features = [\"full\"] }",
-            good_src: "[package]\nname = \"demo\"\n[dependencies]\ntokio = { version = \"1\", features = [\"sync\"] }",
-        },
-        RuleCase {
-            rule_id: "RUST_OPENSSL_SYS_DEP",
-            rel_file: "Cargo.toml",
-            extra_file: None,
-            bad_src: "[package]\nname = \"demo\"\n[dependencies]\nopenssl = \"0.10\"",
-            good_src: "[package]\nname = \"demo\"\n[dependencies]\nrustls = \"0.23\"",
-        },
-        RuleCase {
-            rule_id: "RUST_OVERFLOW_CHECKS_DISABLED",
-            rel_file: "Cargo.toml",
-            extra_file: None,
-            bad_src: "[package]\nname = \"demo\"\n[profile.release]\noverflow-checks = false",
-            good_src: "[package]\nname = \"demo\"\n[profile.release]\noverflow-checks = true",
-        },
-        RuleCase {
-            rule_id: "RUST_DENY_WARNINGS_IN_SRC",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "#![deny(warnings)]\nfn main() {}",
-            good_src: "#![forbid(unsafe_code)]\nfn main() {}",
-        },
-        RuleCase {
-            rule_id: "RUST_ALLOW_OVER_EXPECT",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "#[allow(dead_code, reason = \"Retained for Unix backend configuration parity\")]\nfn helper() {}",
-            good_src: "#[expect(dead_code, reason = \"Retained for Unix backend configuration parity\")]\nfn helper() {}",
-        },
-        RuleCase {
-            rule_id: "RUST_BORROWED_OWNED_PARAM",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "fn greet(name: &String) -> usize { name.len() }",
-            good_src: "fn greet(name: &str) -> usize { name.len() }",
-        },
-        RuleCase {
-            rule_id: "RUST_GLOB_IMPORT",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "use std::collections::*;\nfn main() {}",
-            good_src: "use std::collections::BTreeMap;\nfn main() { let _m: BTreeMap<u8, u8> = BTreeMap::new(); }",
-        },
-        RuleCase {
-            rule_id: "RUST_POISON_INTO_INNER",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "use std::sync::Mutex;\nfn read(m: &Mutex<i32>) -> i32 { *m.lock().unwrap_or_else(|e| e.into_inner()) }",
-            good_src: "use std::sync::Mutex;\nfn read(m: &Mutex<i32>) -> Result<i32, &'static str> { m.lock().map(|g| *g).map_err(|_| \"mutex poisoned\") }",
-        },
-        RuleCase {
-            rule_id: "RUST_MEM_FORGET",
-            rel_file: "src/main.rs",
-            extra_file: None,
-            bad_src: "fn leak(s: String) { std::mem::forget(s); }",
-            good_src: "fn keep(s: String) -> std::mem::ManuallyDrop<String> { std::mem::ManuallyDrop::new(s) }",
-        },
-        RuleCase {
-            rule_id: "RUST_UNJUSTIFIED_IGNORE_TEST",
-            rel_file: "tests/integration.rs",
-            extra_file: None,
-            bad_src: "#[test]\n#[ignore]\nfn live_db() {}",
-            good_src: "#[test]\n#[ignore = \"Requires live Postgres socket running on localhost:5432\"]\nfn live_db() {}",
-        },
-    ];
-
-    let tested_ids: BTreeSet<&str> = cases.iter().map(|c| c.rule_id).collect();
+    let probes = RustPack.rule_probes();
+    let tested_ids: BTreeSet<&str> = probes.iter().map(|p| p.rule_id).collect();
     let catalog_ids: BTreeSet<&str> = RUST_RULES.iter().map(|r| r.id).collect();
     assert_eq!(
         tested_ids, catalog_ids,
-        "Every rule in RUST_RULES must have an Able-to-fail fixture test"
+        "Every rule in RUST_RULES must have a RuleProbe"
     );
 
-    for case in cases {
-        let mut bad_files = vec![(case.rel_file, case.bad_src)];
-        let mut good_files = vec![(case.rel_file, case.good_src)];
-        if case.rule_id == "RUST_PRINTLN_IN_LIB" {
-            bad_files.push(("src/lib.rs", "pub mod helpers;"));
-            good_files.push(("src/lib.rs", "pub mod helpers;"));
-        }
-        if let Some(extra) = case.extra_file {
-            bad_files.push(extra);
-            good_files.push(extra);
-        }
-
-        let bad_hits = scan_fixture(&bad_files).unwrap();
+    for probe in probes {
+        let bad_hits = scan_fixture(probe.bad_files).unwrap();
         assert!(
-            bad_hits.iter().any(|f| f.rule_id == case.rule_id),
-            "Rule {} failed to fire on broken fixture:\n{}",
-            case.rule_id,
-            case.bad_src
+            bad_hits.iter().any(|f| f.rule_id == probe.rule_id),
+            "Rule {} failed to fire on broken fixture",
+            probe.rule_id
         );
 
-        let good_hits = scan_fixture(&good_files).unwrap();
+        let good_hits = scan_fixture(probe.good_files).unwrap();
         assert!(
-            !good_hits.iter().any(|f| f.rule_id == case.rule_id),
-            "Rule {} false-fired on clean fixture:\n{}\nFindings: {:?}",
-            case.rule_id,
-            case.good_src,
-            good_hits
+            !good_hits.iter().any(|f| f.rule_id == probe.rule_id),
+            "Rule {} false-fired on clean fixture\nFindings: {good_hits:?}",
+            probe.rule_id
         );
     }
 }

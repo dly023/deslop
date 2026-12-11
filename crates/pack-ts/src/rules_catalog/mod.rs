@@ -1,5 +1,8 @@
 //! Canonical catalog of all 9 TypeScript static D0 rules with self-explanatory descriptions.
 
+mod probes;
+pub use probes::TS_PROBES;
+
 use core_contract::types::{Lang, Layer, RuleSpec, Severity};
 
 /// All 9 TypeScript D0 static rules.

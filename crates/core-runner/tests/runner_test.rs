@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use core_contract::types::{Lang, Layer, Phase, RuleSpec, Status, StepResult};
+use core_contract::types::{Lang, Layer, Phase, RuleProbe, RuleSpec, Status, StepResult};
 use core_runner::pack::{
     DoctorCheck, FailFastMode, GateContext, InitAction, LanguagePack, PackScan, ScanContext,
 };
@@ -21,6 +21,9 @@ impl LanguagePack for FakePack {
         Lang::Rust
     }
     fn rules(&self) -> &'static [RuleSpec] {
+        &[]
+    }
+    fn rule_probes(&self) -> &'static [RuleProbe] {
         &[]
     }
     fn detect(&self, root: &Path) -> bool {

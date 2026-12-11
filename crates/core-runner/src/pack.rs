@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use core_contract::types::{
-    CodeAssumptions, Finding, Lang, RepoConfig, RuleSpec, Status, StepResult,
+    CodeAssumptions, Finding, Lang, RepoConfig, RuleProbe, RuleSpec, Status, StepResult,
 };
 use core_scanner::walker::ScannedFile;
 use serde_json::{Value, json};
@@ -106,6 +106,9 @@ pub trait LanguagePack: Send + Sync {
 
     /// Canonical rule specifications with self-explanatory summaries, reasons, and fixes.
     fn rules(&self) -> &'static [RuleSpec];
+
+    /// Planted broken/clean probes covering every rule in `rules()`; drives able_to_fail tests and `deslop selftest`.
+    fn rule_probes(&self) -> &'static [RuleProbe];
 
     /// Returns true if `root` contains projects belonging to this pack.
     fn detect(&self, root: &Path) -> bool;

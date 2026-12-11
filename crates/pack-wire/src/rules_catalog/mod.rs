@@ -1,5 +1,8 @@
 //! Canonical catalog of all 4 cross-language wire contract D0 rules.
 
+mod probes;
+pub use probes::WIRE_PROBES;
+
 use core_contract::types::{Lang, Layer, RuleSpec, Severity};
 
 /// All 4 `WIRE_*` cross-boundary contract parity rules.
