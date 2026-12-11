@@ -96,6 +96,15 @@ pub fn probe_rust_environment(root: &Path) -> Vec<DoctorCheck> {
         }
     });
 
+    if crate::build_gate::repo_has_kani_proofs(root) {
+        checks.push(probe_optional(
+            "cargo-kani",
+            "--version",
+            root,
+            "cargo install --locked kani-verifier && cargo kani setup",
+        ));
+    }
+
     checks
 }
 

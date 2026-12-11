@@ -220,4 +220,42 @@ macro_rules! def_only {
         summary,
         vec![("RUST_BLOCKING_IN_ASYNC", 5), ("RUST_BLOCKING_IN_ASYNC", 9),]
     );
+
+    let item_and_siblings = "\
+wrap_item! {
+    async fn top_wrapped() { let _ = std::fs::read(\"item\"); }
+}
+async fn seq_and_stmt_macros(m: &std::sync::Mutex<i32>) {
+    m1!(1);
+    m2!(2);
+    m3!(3);
+    m4!(4);
+    stmt_wrap! {
+        let _g = m.lock();
+        fetch().await;
+    }
+}
+fn sync_stmt_macro(m: &std::sync::Mutex<i32>) {
+    stmt_wrap! { let _g = m.lock(); fetch().await; }
+}
+";
+    let item_hits = scan_async_src(item_and_siblings);
+    let item_summary: Vec<(&str, usize)> = item_hits
+        .iter()
+        .map(|f| (f.rule_id.as_str(), f.line))
+        .collect();
+    assert_eq!(
+        item_summary,
+        vec![
+            ("RUST_BLOCKING_IN_ASYNC", 2),
+            ("RUST_MUTEX_ACROSS_AWAIT", 10),
+        ]
+    );
+
+    let parking_only = "\
+async fn parking_stmt_macro(m: &parking_lot::Mutex<i32>) {
+    stmt_wrap! { let _g = m.lock(); fetch().await; }
+}
+";
+    assert!(scan_async_src(parking_only).is_empty());
 }

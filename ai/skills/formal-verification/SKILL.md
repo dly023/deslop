@@ -15,3 +15,8 @@ A model or invariant check that you have never seen fail proves nothing. Apply t
 5. **Readable without the tool**: Write each invariant in one plain sentence plus one sentence describing the real bug it prevents.
 6. **Cheap to rerun**: Pin one reproducible command so every relevant edit can re-verify cleanly.
 7. **Sync commit upkeep**: Record the exact covered files and git commit hash (sync commit SHA) where fidelity was last confirmed; whenever covered files change, update the model from code first and re-prove **Able to fail**.
+
+## When to use Kani (`#[kani::proof]`)
+
+- **Ideal targets**: `unsafe` pointer/FFI boundaries, fixed-width arithmetic overflow/shift invariants, zero-copy codecs/parsers, and finite state machines (when present, `deslop gate --phase pre-pr` runs `cargo kani --workspace` as `rust_kani` at tier `D2`).
+- **Poor fit**: String/AST/filesystem-heavy application crates — prefer fast unit/integration tests plus `cargo mutants` over symbolic SMT proof harnesses.

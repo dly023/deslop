@@ -325,5 +325,9 @@ trait Hook {
         let prod_file = "#![cfg(not(test))]\nfn prod() {}\n";
         let stripped_prod = strip_with_ast(prod_file);
         assert!(stripped_prod.iter().all(|l| !l.in_test));
+
+        let siblings = "m1!(fn a() {});\nm2!(fn b() {});\nm3!(fn c() {});\nm4!(fn d() {});\ncfg_if::cfg_if! {\n    if #[cfg(test)] {\n        fn t5() {}\n    }\n}\n";
+        let sibling_lines = strip_with_ast(siblings);
+        assert!(sibling_lines[6].in_test);
     }
 }

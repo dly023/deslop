@@ -3,10 +3,12 @@
 use std::path::Path;
 
 use core_contract::types::{
-    DefaultFeaturesMode, Layer, RepoConfig, RustFeatureSelection, Status, StepResult, TestCounts,
+    DefaultFeaturesMode, Lang, Layer, Phase, RepoConfig, RustFeatureSelection, Status, StepResult,
+    TestCounts,
 };
 use core_io::{probe_tool, run_command_bounded, run_command_bounded_env};
 use core_runner::pack::{FailFastMode, GateContext, missing_tool_step};
+use core_scanner::walker::{discover_files, read_file_text};
 
 const STEP_TIMEOUT_MS: u64 = 180_000;
 
@@ -38,7 +40,56 @@ pub fn run_rust_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
         }
     }
 
+    let aborted = ctx.fail_fast == FailFastMode::StopOnFailure
+        && steps.iter().any(|s| s.status == Status::Fail);
+    if !aborted
+        && ctx.phase == Phase::PrePr
+        && !ctx.skip_steps.iter().any(|s| s == "rust_kani")
+        && repo_has_kani_proofs(ctx.root)
+    {
+        steps.push(run_kani_step(ctx));
+    }
+
     steps
+}
+
+/// Returns true if any discovered Rust file contains a `#[kani::proof]` harness attribute.
+#[must_use]
+pub fn repo_has_kani_proofs(root: &Path) -> bool {
+    let files = discover_files(root, &RepoConfig::default());
+    files.iter().any(|f| {
+        f.lang == Lang::Rust
+            && !f.is_manifest
+            && read_file_text(f)
+                .is_some_and(|src| src.contains("#[kani::proof]") || src.contains("kani::proof)"))
+    })
+}
+
+fn run_kani_step(ctx: &GateContext<'_>) -> StepResult {
+    if probe_tool("cargo-kani", "--version", ctx.root).is_none() {
+        return StepResult {
+            name: "rust_kani".to_string(),
+            layer: Layer::RuntimeD2,
+            status: Status::Degraded,
+            duration_ms: 0,
+            summary: "Kani proof harnesses detected, but `cargo-kani` is not installed."
+                .to_string(),
+            details: vec![
+                "Install: cargo install --locked kani-verifier && cargo kani setup".to_string(),
+            ],
+            test_counts: None,
+        };
+    }
+    let mut res = run_cmd_step(
+        "rust_kani",
+        "cargo",
+        &["kani", "--workspace"],
+        ctx.root,
+        "Kani bounded model-checking proofs verified cleanly",
+        "Kani reported failing formal proof harnesses.",
+    );
+    res.layer = Layer::RuntimeD2;
+    res
 }
 
 fn run_fmt_step(ctx: &GateContext<'_>) -> StepResult {

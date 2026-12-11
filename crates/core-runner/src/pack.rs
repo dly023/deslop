@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use core_contract::types::{
-    CodeAssumptions, Finding, Lang, RepoConfig, RuleProbe, RuleSpec, Status, StepResult,
+    CodeAssumptions, Finding, Lang, Phase, RepoConfig, RuleProbe, RuleSpec, Status, StepResult,
 };
 use core_scanner::walker::ScannedFile;
 use serde_json::{Value, json};
@@ -38,11 +38,13 @@ pub enum FailFastMode {
     StopOnFailure,
 }
 
-/// Context passed into build/D1 gate steps.
+/// Context passed into build/D1 (and target-triggered D2) gate steps.
 #[derive(Debug, Clone)]
 pub struct GateContext<'a> {
     /// Repository root directory.
     pub root: &'a Path,
+    /// Active gate lifecycle phase (D1 steps run on `PostBuild`/`PrePr`; D2 formal checks run on `PrePr`).
+    pub phase: Phase,
     /// Step names skipped explicitly by the user.
     pub skip_steps: &'a [String],
     /// Whether to abort remaining steps after a failure.

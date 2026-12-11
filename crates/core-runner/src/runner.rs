@@ -281,6 +281,7 @@ pub fn run_gate(
     {
         let gate_ctx = GateContext {
             root,
+            phase: opts.phase,
             skip_steps: &opts.skip_steps,
             fail_fast: opts.fail_fast,
             config: &config,

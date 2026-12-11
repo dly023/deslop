@@ -425,5 +425,11 @@ macro_rules! ignore_def { () => { pub fn mac_api(s: &String) {} } }
             summary,
             vec![("RUST_BORROWED_OWNED_PARAM", 3), ("RUST_RAW_BOOL_PARAM", 3),]
         );
+
+        let siblings = "m1!(fn a() {});\nm2!(fn b() {});\nm3!(fn c() {});\nm4!(fn d() {});\ncfg_if::cfg_if! { if #[cfg(unix)] { pub fn fifth(b: bool) {} } }\n";
+        let sib_hits = test_file(siblings);
+        assert_eq!(sib_hits.len(), 1);
+        assert_eq!(sib_hits[0].rule_id, "RUST_RAW_BOOL_PARAM");
+        assert_eq!(sib_hits[0].line, 5);
     }
 }
