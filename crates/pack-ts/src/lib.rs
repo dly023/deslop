@@ -1,5 +1,6 @@
 //! TypeScript verification pack: 9 fast D0 static rules, D1 tooling gate, doctor, and init.
 
+pub(crate) mod ast;
 pub mod build_gate;
 pub mod doctor_init;
 pub mod rules_catalog;

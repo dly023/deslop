@@ -12,6 +12,12 @@ core-io.workspace = true
 core-ratchet.workspace = true
 core-scanner.workspace = true
 core-runner.workspace = true
+oxc_allocator.workspace = true
+oxc_ast.workspace = true
+oxc_ast_visit.workspace = true
+oxc_parser.workspace = true
+oxc_span.workspace = true
+oxc_syntax.workspace = true
 rayon.workspace = true
 
 [lints]

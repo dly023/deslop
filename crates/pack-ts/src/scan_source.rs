@@ -1,11 +1,12 @@
 //! Static D0 scanner for all 9 TypeScript `.ts` / `.tsx` production rules.
 
-use core_contract::types::{FileScope, Finding, Lang, Layer, Severity};
+use core_contract::types::{FileScope, Finding, Lang};
 use core_ratchet::reason::validate_reason;
 use core_scanner::walker::{ScannedFile, read_file_text};
 use rayon::prelude::*;
 
-use crate::rules_catalog::TS_RULES;
+use crate::ast::scan_ts_ast;
+use crate::rules_catalog::build_ts_finding;
 use crate::strip::{has_ts_word, strip_ts_file};
 
 /// Scans production `.ts`/`.tsx` files across all 9 TypeScript rules.
@@ -40,60 +41,108 @@ fn scan_single_ts_file(file: &ScannedFile) -> Vec<Finding> {
         return Vec::new();
     };
     let raw_lines: Vec<&str> = raw.lines().collect();
-    let stripped = strip_ts_file(raw);
-    let mut findings = Vec::new();
+    scan_ts_content(file, raw, &raw_lines)
+}
 
+pub(crate) fn scan_ts_content(file: &ScannedFile, raw: &str, raw_lines: &[&str]) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for (idx, raw_line) in raw_lines.iter().enumerate() {
+        let trimmed = raw_line.trim();
+        if has_unjustified_suppression(trimmed) {
+            findings.push(build_ts_finding(
+                "TS_SUPPRESSION_NO_REASON",
+                &file.rel_path,
+                idx + 1,
+                trimmed,
+            ));
+        }
+    }
+
+    if let Some(ast_findings) = scan_ts_ast(file, raw, raw_lines) {
+        findings.extend(ast_findings);
+        findings.sort_by_key(|f| (f.line, f.rule_id.clone()));
+        return findings;
+    }
+
+    let stripped = strip_ts_file(raw);
     for (idx, code) in stripped.iter().enumerate() {
         let line_no = idx + 1;
         let raw_line = raw_lines.get(idx).copied().unwrap_or("").trim();
 
-        if has_unjustified_suppression(raw_line) {
-            findings.push(ts_finding(
-                "TS_SUPPRESSION_NO_REASON",
-                file,
+        if has_explicit_any(code) {
+            findings.push(build_ts_finding(
+                "TS_EXPLICIT_ANY",
+                &file.rel_path,
                 line_no,
                 raw_line,
             ));
         }
 
-        if has_explicit_any(code) {
-            findings.push(ts_finding("TS_EXPLICIT_ANY", file, line_no, raw_line));
-        }
-
         if is_empty_catch(&stripped, idx) {
-            findings.push(ts_finding("TS_EMPTY_CATCH", file, line_no, raw_line));
+            findings.push(build_ts_finding(
+                "TS_EMPTY_CATCH",
+                &file.rel_path,
+                line_no,
+                raw_line,
+            ));
         }
 
         if has_hardcoded_fallback_secret(raw_line) {
-            findings.push(ts_finding(
+            findings.push(build_ts_finding(
                 "TS_HARDCODED_FALLBACK_SECRET",
-                file,
+                &file.rel_path,
                 line_no,
                 raw_line,
             ));
         }
 
         if code.contains("console.log(") || code.contains("console.debug(") {
-            findings.push(ts_finding("TS_CONSOLE_IN_PROD", file, line_no, raw_line));
+            findings.push(build_ts_finding(
+                "TS_CONSOLE_IN_PROD",
+                &file.rel_path,
+                line_no,
+                raw_line,
+            ));
         }
 
         if code.contains("JSON.parse(JSON.stringify(") {
-            findings.push(ts_finding("TS_JSON_DEEP_CLONE", file, line_no, raw_line));
+            findings.push(build_ts_finding(
+                "TS_JSON_DEEP_CLONE",
+                &file.rel_path,
+                line_no,
+                raw_line,
+            ));
         }
 
         if has_sort_no_comparator(code) {
-            findings.push(ts_finding("TS_SORT_NO_COMPARATOR", file, line_no, raw_line));
+            findings.push(build_ts_finding(
+                "TS_SORT_NO_COMPARATOR",
+                &file.rel_path,
+                line_no,
+                raw_line,
+            ));
         }
 
         if is_async_without_await(&stripped, idx) {
-            findings.push(ts_finding("TS_ASYNC_NO_AWAIT", file, line_no, raw_line));
+            findings.push(build_ts_finding(
+                "TS_ASYNC_NO_AWAIT",
+                &file.rel_path,
+                line_no,
+                raw_line,
+            ));
         }
 
         if is_voided_promise(&stripped, idx) {
-            findings.push(ts_finding("TS_VOIDED_PROMISE", file, line_no, raw_line));
+            findings.push(build_ts_finding(
+                "TS_VOIDED_PROMISE",
+                &file.rel_path,
+                line_no,
+                raw_line,
+            ));
         }
     }
 
+    findings.sort_by_key(|f| (f.line, f.rule_id.clone()));
     findings
 }
 
@@ -299,32 +348,22 @@ fn is_voided_promise(lines: &[String], start: usize) -> bool {
     true
 }
 
-fn ts_finding(rule_id: &str, file: &ScannedFile, line: usize, snippet: &str) -> Finding {
-    let spec = TS_RULES.iter().find(|r| r.id == rule_id);
-    let (severity, what, why, fix) = match spec {
-        Some(s) => (
-            s.default_severity,
-            s.summary.to_string(),
-            s.why.to_string(),
-            s.fix.to_string(),
-        ),
-        None => (
-            Severity::Warning,
-            format!("TypeScript static finding '{rule_id}'."),
-            "Static verification flagged this pattern.".to_string(),
-            "Refactor the flagged TypeScript expression cleanly.".to_string(),
-        ),
-    };
-    Finding {
-        rule_id: rule_id.to_string(),
-        lang: Lang::TypeScript,
-        layer: Layer::StaticD0,
-        severity,
-        file: file.rel_path.clone(),
-        line,
-        what,
-        why,
-        fix,
-        snippet: snippet.to_string(),
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core_scanner::walker::new_scanned_file;
+
+    #[test]
+    fn falls_back_to_lexical_when_ts_syntax_is_invalid() {
+        let broken = "export async function broken( {\n  try { a(); } catch (e) {}\n";
+        let file = new_scanned_file(
+            "src/broken.ts".to_string(),
+            "src/broken.ts".into(),
+            Lang::TypeScript,
+            FileScope::Production,
+        );
+        let raw_lines: Vec<&str> = broken.lines().collect();
+        let hits = scan_ts_content(&file, broken, &raw_lines);
+        assert!(hits.iter().any(|f| f.rule_id == "TS_EMPTY_CATCH"));
     }
 }

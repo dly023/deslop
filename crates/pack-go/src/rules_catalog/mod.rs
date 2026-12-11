@@ -3,7 +3,7 @@
 mod probes;
 pub use probes::GO_PROBES;
 
-use core_contract::types::{Lang, Layer, RuleSpec, Severity};
+use core_contract::types::{Finding, Lang, Layer, RuleSpec, Severity};
 
 /// All 9 Go D0 rules (8 source rules + 1 `.go-arch-lint.yml` boundary rule).
 pub const GO_RULES: &[RuleSpec] = &[
@@ -89,6 +89,42 @@ pub const GO_RULES: &[RuleSpec] = &[
         fix: "Move shared interfaces/models into an allowed component or declare the approved dependency explicitly in `.go-arch-lint.yml`.",
     },
 ];
+
+/// Builds a typed Go finding using metadata from `GO_RULES`.
+pub(crate) fn build_go_finding(
+    rule_id: &str,
+    rel_path: &str,
+    line: usize,
+    snippet: &str,
+) -> Finding {
+    let spec = GO_RULES.iter().find(|r| r.id == rule_id);
+    let (severity, what, why, fix) = match spec {
+        Some(s) => (
+            s.default_severity,
+            s.summary.to_string(),
+            s.why.to_string(),
+            s.fix.to_string(),
+        ),
+        None => (
+            Severity::Warning,
+            format!("Go static finding '{rule_id}'."),
+            "Static verification flagged this pattern.".to_string(),
+            "Fix the flagged Go expression cleanly.".to_string(),
+        ),
+    };
+    Finding {
+        rule_id: rule_id.to_string(),
+        lang: Lang::Go,
+        layer: Layer::StaticD0,
+        severity,
+        file: rel_path.to_string(),
+        line,
+        what,
+        why,
+        fix,
+        snippet: snippet.to_string(),
+    }
+}
 
 #[cfg(test)]
 mod tests {

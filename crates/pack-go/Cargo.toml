@@ -12,6 +12,8 @@ core-io.workspace = true
 core-scanner.workspace = true
 core-runner.workspace = true
 rayon.workspace = true
+tree-sitter.workspace = true
+tree-sitter-go.workspace = true
 
 [lints]
 workspace = true

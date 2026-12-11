@@ -3,7 +3,7 @@
 mod probes;
 pub use probes::TS_PROBES;
 
-use core_contract::types::{Lang, Layer, RuleSpec, Severity};
+use core_contract::types::{Finding, Lang, Layer, RuleSpec, Severity};
 
 /// All 9 TypeScript D0 static rules.
 pub const TS_RULES: &[RuleSpec] = &[
@@ -89,6 +89,42 @@ pub const TS_RULES: &[RuleSpec] = &[
         fix: "`await` the call or attach `.catch((err) => ...)` to record or handle failures explicitly.",
     },
 ];
+
+/// Builds a typed TypeScript finding using metadata from `TS_RULES`.
+pub(crate) fn build_ts_finding(
+    rule_id: &str,
+    rel_path: &str,
+    line: usize,
+    snippet: &str,
+) -> Finding {
+    let spec = TS_RULES.iter().find(|r| r.id == rule_id);
+    let (severity, what, why, fix) = match spec {
+        Some(s) => (
+            s.default_severity,
+            s.summary.to_string(),
+            s.why.to_string(),
+            s.fix.to_string(),
+        ),
+        None => (
+            Severity::Warning,
+            format!("TypeScript static finding '{rule_id}'."),
+            "Static verification flagged this pattern.".to_string(),
+            "Refactor the flagged TypeScript expression cleanly.".to_string(),
+        ),
+    };
+    Finding {
+        rule_id: rule_id.to_string(),
+        lang: Lang::TypeScript,
+        layer: Layer::StaticD0,
+        severity,
+        file: rel_path.to_string(),
+        line,
+        what,
+        why,
+        fix,
+        snippet: snippet.to_string(),
+    }
+}
 
 #[cfg(test)]
 mod tests {

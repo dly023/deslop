@@ -1,10 +1,11 @@
 //! Static D0 scanner for the 8 Go `.go` source rules.
 
-use core_contract::types::{FileScope, Finding, Lang, Layer, Severity};
+use core_contract::types::{FileScope, Finding, Lang};
 use core_scanner::walker::{ScannedFile, read_file_text};
 use rayon::prelude::*;
 
-use crate::rules_catalog::GO_RULES;
+use crate::ast::scan_go_ast;
+use crate::rules_catalog::build_go_finding;
 use crate::strip::{GoStrippedLine, has_go_word, strip_go_file};
 
 /// Scans production `.go` files across all 8 Go source rules.
@@ -37,6 +38,13 @@ fn scan_single_go_file(file: &ScannedFile) -> Vec<Finding> {
         return Vec::new();
     };
     let raw_lines: Vec<&str> = raw.lines().collect();
+    scan_go_content(file, raw, &raw_lines)
+}
+
+pub(crate) fn scan_go_content(file: &ScannedFile, raw: &str, raw_lines: &[&str]) -> Vec<Finding> {
+    if let Some(ast_findings) = scan_go_ast(file, raw, raw_lines) {
+        return ast_findings;
+    }
     let stripped = strip_go_file(raw);
     let is_main_pkg = stripped
         .iter()
@@ -58,17 +66,27 @@ fn scan_single_go_file(file: &ScannedFile) -> Vec<Finding> {
         let raw_line = raw_lines.get(idx).copied().unwrap_or("").trim();
 
         if has_ignored_assign(trimmed) {
-            findings.push(go_finding("GO_IGNORED_ERROR", file, line_no, raw_line));
+            findings.push(build_go_finding(
+                "GO_IGNORED_ERROR",
+                &file.rel_path,
+                line_no,
+                raw_line,
+            ));
         }
 
         if !is_main_pkg && has_go_word(code, "panic") && code.contains("panic(") {
-            findings.push(go_finding("GO_PROD_PANIC", file, line_no, raw_line));
+            findings.push(build_go_finding(
+                "GO_PROD_PANIC",
+                &file.rel_path,
+                line_no,
+                raw_line,
+            ));
         }
 
         if line.in_http_handler && code.contains("context.Background(") {
-            findings.push(go_finding(
+            findings.push(build_go_finding(
                 "GO_BG_CONTEXT_IN_HANDLER",
-                file,
+                &file.rel_path,
                 line_no,
                 raw_line,
             ));
@@ -79,16 +97,21 @@ fn scan_single_go_file(file: &ScannedFile) -> Vec<Finding> {
             || code.contains("http.Head(")
             || code.contains("http.DefaultClient")
         {
-            findings.push(go_finding(
+            findings.push(build_go_finding(
                 "GO_HTTP_DEFAULT_CLIENT",
-                file,
+                &file.rel_path,
                 line_no,
                 raw_line,
             ));
         }
 
         if has_sql_concat(code) {
-            findings.push(go_finding("GO_SQL_STRING_CONCAT", file, line_no, raw_line));
+            findings.push(build_go_finding(
+                "GO_SQL_STRING_CONCAT",
+                &file.rel_path,
+                line_no,
+                raw_line,
+            ));
         }
 
         if (code.contains(".StdoutPipe()") || code.contains(".StderrPipe()")) && pipe_line.is_none()
@@ -97,11 +120,21 @@ fn scan_single_go_file(file: &ScannedFile) -> Vec<Finding> {
         }
 
         if line.in_for_loop && has_go_word(trimmed, "defer") {
-            findings.push(go_finding("GO_DEFER_IN_LOOP", file, line_no, raw_line));
+            findings.push(build_go_finding(
+                "GO_DEFER_IN_LOOP",
+                &file.rel_path,
+                line_no,
+                raw_line,
+            ));
         }
 
         if is_silent_recover(code) {
-            findings.push(go_finding("GO_SILENT_RECOVER", file, line_no, raw_line));
+            findings.push(build_go_finding(
+                "GO_SILENT_RECOVER",
+                &file.rel_path,
+                line_no,
+                raw_line,
+            ));
         }
     }
 
@@ -109,7 +142,12 @@ fn scan_single_go_file(file: &ScannedFile) -> Vec<Finding> {
         && full_code.contains(".Start(")
         && !pipe_is_consumed(&stripped)
     {
-        findings.push(go_finding("GO_UNREAD_CMD_PIPE", file, line_no, &snip));
+        findings.push(build_go_finding(
+            "GO_UNREAD_CMD_PIPE",
+            &file.rel_path,
+            line_no,
+            &snip,
+        ));
     }
 
     findings
@@ -161,32 +199,22 @@ fn pipe_is_consumed(lines: &[GoStrippedLine]) -> bool {
     })
 }
 
-fn go_finding(rule_id: &str, file: &ScannedFile, line: usize, snippet: &str) -> Finding {
-    let spec = GO_RULES.iter().find(|r| r.id == rule_id);
-    let (severity, what, why, fix) = match spec {
-        Some(s) => (
-            s.default_severity,
-            s.summary.to_string(),
-            s.why.to_string(),
-            s.fix.to_string(),
-        ),
-        None => (
-            Severity::Warning,
-            format!("Go static finding '{rule_id}'."),
-            "Static verification flagged this pattern.".to_string(),
-            "Fix the flagged Go expression cleanly.".to_string(),
-        ),
-    };
-    Finding {
-        rule_id: rule_id.to_string(),
-        lang: Lang::Go,
-        layer: Layer::StaticD0,
-        severity,
-        file: file.rel_path.clone(),
-        line,
-        what,
-        why,
-        fix,
-        snippet: snippet.to_string(),
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core_scanner::walker::new_scanned_file;
+
+    #[test]
+    fn falls_back_to_lexical_when_go_syntax_is_invalid() {
+        let broken = "package bad\nfunc Broken( {\n    panic(\"boom\")\n";
+        let file = new_scanned_file(
+            "pkg/bad/broken.go".to_string(),
+            "pkg/bad/broken.go".into(),
+            Lang::Go,
+            FileScope::Production,
+        );
+        let raw_lines: Vec<&str> = broken.lines().collect();
+        let hits = scan_go_content(&file, broken, &raw_lines);
+        assert!(hits.iter().any(|f| f.rule_id == "GO_PROD_PANIC"));
     }
 }

@@ -1,6 +1,7 @@
 //! Go verification pack: 9 fast D0 static rules, `.go-arch-lint.yml` v3 boundary enforcement, and D1 Go toolchain gate.
 
 pub mod arch_boundary;
+pub(crate) mod ast;
 pub mod build_gate;
 pub mod doctor_init;
 pub mod rules_catalog;
