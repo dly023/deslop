@@ -194,3 +194,30 @@ fn covers_block_guards_non_blocking_paths_and_typed_mutex_binding() {
     assert_eq!(typed_hits[0].rule_id, "RUST_MUTEX_ACROSS_AWAIT");
     assert_eq!(typed_hits[0].line, 2);
 }
+
+#[test]
+fn descends_into_select_join_and_skips_macro_rules_definitions() {
+    let src = "\
+async fn run() {
+    tokio::select! {
+        biased;
+        _ = wait_a() => {
+            let _ = std::fs::read(\"a\");
+        }
+        _ = wait_b() => {}
+    }
+    let _ = tokio::join!(ready(), std::fs::read(\"b\"));
+}
+macro_rules! def_only {
+    () => {
+        async fn inside_macro() { let _ = std::fs::read(\"c\"); }
+    };
+}
+";
+    let hits = scan_async_src(src);
+    let summary: Vec<(&str, usize)> = hits.iter().map(|f| (f.rule_id.as_str(), f.line)).collect();
+    assert_eq!(
+        summary,
+        vec![("RUST_BLOCKING_IN_ASYNC", 5), ("RUST_BLOCKING_IN_ASYNC", 9),]
+    );
+}

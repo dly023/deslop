@@ -6,10 +6,13 @@ use core_scanner::walker::ScannedFile;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    File, FnArg, GenericArgument, ImplItemFn, ItemFn, ItemTrait, PathArguments, ReturnType,
-    Signature, TraitItemFn, Type, TypeParamBound, Visibility,
+    File, FnArg, GenericArgument, ImplItemFn, ItemFn, ItemMacro, ItemTrait, Macro, PathArguments,
+    ReturnType, Signature, TraitItemFn, Type, TypeParamBound, Visibility,
 };
 
+use crate::ast::macro_descent::{
+    MAX_MACRO_DEPTH, parse_macro_body, visit_item_macro_body, visit_parsed_macro_body,
+};
 use crate::scan_checks::{has_box_dyn_error_pub_api, has_raw_bool_param, make_finding};
 use crate::scan_idioms::has_borrowed_owned_param;
 use crate::strip::StrippedLine;
@@ -51,6 +54,7 @@ pub(crate) fn collect_signature_findings(
         raw_lines,
         stripped,
         trait_vis: ApiVisibility::NonPublic,
+        macro_depth: 0,
         findings,
     };
     visitor.visit_file(ast_file);
@@ -95,6 +99,7 @@ struct SignatureVisitor<'a> {
     raw_lines: &'a [&'a str],
     stripped: &'a [StrippedLine],
     trait_vis: ApiVisibility,
+    macro_depth: u8,
     findings: &'a mut Vec<Finding>,
 }
 
@@ -163,6 +168,21 @@ impl<'ast> Visit<'ast> for SignatureVisitor<'_> {
     fn visit_trait_item_fn(&mut self, node: &'ast TraitItemFn) {
         self.check_sig(&node.sig, self.trait_vis);
         visit::visit_trait_item_fn(self, node);
+    }
+
+    fn visit_item_macro(&mut self, node: &'ast ItemMacro) {
+        visit_item_macro_body(self, node);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast Macro) {
+        if self.macro_depth >= MAX_MACRO_DEPTH {
+            return;
+        }
+        if let Some(body) = parse_macro_body(mac) {
+            self.macro_depth += 1;
+            visit_parsed_macro_body(self, &body);
+            self.macro_depth -= 1;
+        }
     }
 }
 
@@ -379,6 +399,31 @@ impl PubApi for () { fn api_m(&self, b: bool) -> Box<dyn std::error::Error> { to
                 ("RUST_BOX_DYN_ERROR_API", 9),
                 ("RUST_RAW_BOOL_PARAM", 11),
             ]
+        );
+    }
+
+    #[test]
+    fn descends_into_cfg_if_prod_branches_and_skips_cfg_test_branch() {
+        let src = "\
+cfg_if::cfg_if! {
+    if #[cfg(unix)] {
+        pub fn unix_api(s: &String, b: bool) {}
+    } else if #[cfg(test)] {
+        pub fn test_only_api(s: &String, b: bool) {}
+    } else {
+        pub fn clean_fallback(s: &str) {}
+    }
+}
+macro_rules! ignore_def { () => { pub fn mac_api(s: &String) {} } }
+";
+        let findings = test_file(src);
+        let summary: Vec<(&str, usize)> = findings
+            .iter()
+            .map(|f| (f.rule_id.as_str(), f.line))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![("RUST_BORROWED_OWNED_PARAM", 3), ("RUST_RAW_BOOL_PARAM", 3),]
         );
     }
 }

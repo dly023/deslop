@@ -8,10 +8,14 @@ use core_scanner::walker::ScannedFile;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    Block, Expr, ExprAsync, ExprAwait, ExprCall, ExprClosure, File, ImplItemFn, Item, ItemFn, Pat,
-    Path, Stmt, TraitItemFn,
+    Block, Expr, ExprAsync, ExprAwait, ExprCall, ExprClosure, File, ImplItemFn, Item, ItemFn,
+    ItemMacro, Macro, Pat, Path, Stmt, TraitItemFn,
 };
 
+use crate::ast::macro_descent::{
+    MAX_MACRO_DEPTH, ParsedMacroBody, parse_macro_body, visit_item_macro_body,
+    visit_parsed_macro_body,
+};
 use crate::scan_checks::make_finding;
 use crate::strip::StrippedLine;
 
@@ -38,6 +42,7 @@ pub(crate) fn collect_async_findings(
         uses_std_fs: full_code.contains("use std::fs"),
         uses_std_thread: full_code.contains("use std::thread"),
         async_depth: 0,
+        macro_depth: 0,
         reported_blocking_lines: BTreeSet::new(),
         findings,
     };
@@ -52,6 +57,7 @@ struct AsyncRulesVisitor<'a> {
     uses_std_fs: bool,
     uses_std_thread: bool,
     async_depth: usize,
+    macro_depth: u8,
     reported_blocking_lines: BTreeSet<usize>,
     findings: &'a mut Vec<Finding>,
 }
@@ -86,9 +92,9 @@ impl AsyncRulesVisitor<'_> {
         self.async_depth = prev;
     }
 
-    fn scan_mutex_block(&mut self, block: &Block) {
+    fn scan_mutex_stmts(&mut self, stmts: &[Stmt]) {
         let mut live: Vec<(String, usize)> = Vec::new();
-        for stmt in &block.stmts {
+        for stmt in stmts {
             if !live.is_empty() && stmt_contains_await(stmt) {
                 let to_emit: Vec<usize> = live.drain(..).map(|(_, line)| line).collect();
                 for let_line in to_emit {
@@ -138,9 +144,37 @@ impl<'ast> Visit<'ast> for AsyncRulesVisitor<'_> {
 
     fn visit_block(&mut self, node: &'ast Block) {
         if self.async_depth > 0 && self.check_mutex {
-            self.scan_mutex_block(node);
+            self.scan_mutex_stmts(&node.stmts);
         }
         visit::visit_block(self, node);
+    }
+
+    fn visit_item_macro(&mut self, node: &'ast ItemMacro) {
+        visit_item_macro_body(self, node);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast Macro) {
+        if self.macro_depth >= MAX_MACRO_DEPTH {
+            return;
+        }
+        let Some(body) = parse_macro_body(mac) else {
+            return;
+        };
+        self.macro_depth += 1;
+        match &body {
+            ParsedMacroBody::Stmts(stmts) => {
+                if self.async_depth > 0 && self.check_mutex {
+                    self.scan_mutex_stmts(stmts);
+                }
+                for stmt in stmts {
+                    self.visit_stmt(stmt);
+                }
+            }
+            ParsedMacroBody::File(_) | ParsedMacroBody::Exprs(_) => {
+                visit_parsed_macro_body(self, &body);
+            }
+        }
+        self.macro_depth -= 1;
     }
 
     fn visit_expr_call(&mut self, node: &'ast ExprCall) {

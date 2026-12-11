@@ -4,8 +4,13 @@ use proc_macro2::Span;
 use syn::meta::ParseNestedMeta;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
-use syn::{Attribute, Expr, File, ImplItemFn, Item, ItemImpl, Token, TraitItemFn};
+use syn::{
+    Attribute, Expr, File, ImplItemFn, Item, ItemImpl, ItemMacro, Macro, Token, TraitItemFn,
+};
 
+use crate::ast::macro_descent::{
+    MAX_MACRO_DEPTH, parse_macro_body, visit_item_macro_body, visit_parsed_macro_body,
+};
 use crate::strip::{StrippedLine, strip_rust_file};
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -41,6 +46,7 @@ pub(crate) fn strip_rust_with_parsed_ast(raw: &str, parsed: Option<&File>) -> Ve
 fn compute_ast_line_flags(file: &File, line_count: usize) -> Vec<LineFlags> {
     let mut visitor = RegionVisitor {
         flags: vec![LineFlags::default(); line_count],
+        macro_depth: 0,
     };
     visitor.visit_file(file);
     visitor.flags
@@ -102,6 +108,7 @@ fn consume_cfg_nested(meta: ParseNestedMeta<'_>) -> syn::Result<()> {
 
 struct RegionVisitor {
     flags: Vec<LineFlags>,
+    macro_depth: u8,
 }
 
 impl RegionVisitor {
@@ -162,6 +169,21 @@ impl<'ast> Visit<'ast> for RegionVisitor {
             self.mark_span(node.span(), RegionKind::DropImpl);
         }
         visit::visit_item_impl(self, node);
+    }
+
+    fn visit_item_macro(&mut self, node: &'ast ItemMacro) {
+        visit_item_macro_body(self, node);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast Macro) {
+        if self.macro_depth >= MAX_MACRO_DEPTH {
+            return;
+        }
+        if let Some(body) = parse_macro_body(mac) {
+            self.macro_depth += 1;
+            visit_parsed_macro_body(self, &body);
+            self.macro_depth -= 1;
+        }
     }
 }
 
