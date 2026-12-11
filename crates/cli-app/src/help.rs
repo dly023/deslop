@@ -137,6 +137,8 @@ FLAGS
                      post-build (static + compiler/linter/test checks, default),
                      or pre-pr (same as post-build)
   --strict           Fail (exit 2) on warnings or degraded steps when optional tools are missing
+  --require-untainted
+                     Fail (exit 2) if the resulting receipt is TAINTED (dirty tree, waivers, skips, unsafe)
   --fail-fast        Stop running later build steps after the first failing step
   --skip <csv>       Comma-separated step names to skip (for example `rust_deny,rust_machete`;
                      run `deslop gate` once to see exact step names). Always marks receipt TAINTED.
@@ -148,7 +150,7 @@ FLAGS
 EXIT CODES
   0  All executed gate steps passed (plus zero warnings/degraded steps if `--strict` is set)
   1  Invalid flags, unsupported phase, or I/O error writing receipt
-  2  One or more gate steps failed (or warnings/degraded steps present under `--strict`)
+  2  One or more gate steps failed (or warnings/degraded under `--strict`, or receipt TAINTED under `--require-untainted`)
 ";
 
 const HELP_INSPECT: &str = "\

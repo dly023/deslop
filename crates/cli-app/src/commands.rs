@@ -14,7 +14,7 @@ use pack_ts::TypeScriptPack;
 use pack_wire::WirePack;
 use serde_json::{Value, json};
 
-use crate::args::{CliOutput, Command, parse_args};
+use crate::args::{CliOutput, Command, TaintPolicy, parse_args};
 use crate::cmd_ai::{handle_ai_crate_context, handle_ai_review_copy, handle_ai_sync};
 use crate::cmd_arch::handle_dsm;
 use crate::cmd_mcp::handle_mcp_action;
@@ -62,13 +62,14 @@ pub(crate) fn dispatch(raw_args: &[String]) -> i32 {
             root,
             phase,
             strict,
+            taint,
             fail_fast,
             lang,
             skip,
             receipt,
             output,
         } => handle_gate(
-            &root, phase, strict, fail_fast, lang, skip, receipt, &packs, output,
+            &root, phase, strict, taint, fail_fast, lang, skip, receipt, &packs, output,
         ),
         Command::Inspect {
             root,
@@ -205,6 +206,7 @@ fn handle_gate(
     root: &Path,
     phase: Phase,
     strict: StrictMode,
+    taint: TaintPolicy,
     fail_fast: core_runner::pack::FailFastMode,
     lang: Option<core_contract::types::Lang>,
     skip: Vec<String>,
@@ -232,7 +234,8 @@ fn handle_gate(
             }
             let failed = rep.receipt.status == Status::Fail
                 || (strict == StrictMode::Strict && rep.receipt.status == Status::Degraded)
-                || (strict == StrictMode::Strict && rep.check.summary.warnings > 0);
+                || (strict == StrictMode::Strict && rep.check.summary.warnings > 0)
+                || (taint == TaintPolicy::Reject && rep.receipt.tainted);
             if failed { 2 } else { 0 }
         }
         Err(err) => {

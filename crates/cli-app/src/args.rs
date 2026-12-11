@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-pub(crate) use crate::args_mcp::CliOutput;
+pub(crate) use crate::args_mcp::{CliOutput, TaintPolicy};
 use crate::args_mcp::{McpAction, parse_mcp_args, req_val, unknown_flag};
 use ai_harness::sync::SyncMode;
 use core_contract::types::{Lang, OutputFormat, Phase, StrictMode};
@@ -43,6 +43,7 @@ pub(crate) enum Command {
         root: PathBuf,
         phase: Phase,
         strict: StrictMode,
+        taint: TaintPolicy,
         fail_fast: FailFastMode,
         lang: Option<Lang>,
         skip: Vec<String>,
@@ -228,6 +229,7 @@ fn parse_gate(args: &[String]) -> Result<Command, String> {
     let mut root = PathBuf::from(".");
     let mut phase = Phase::PostBuild;
     let mut strict = StrictMode::Standard;
+    let mut taint = TaintPolicy::Allow;
     let mut fail_fast = FailFastMode::RunAll;
     let mut lang = None;
     let mut skip = Vec::new();
@@ -249,6 +251,7 @@ fn parse_gate(args: &[String]) -> Result<Command, String> {
                 };
             }
             "--strict" => strict = StrictMode::Strict,
+            "--require-untainted" => taint = TaintPolicy::Reject,
             "--fail-fast" => fail_fast = FailFastMode::StopOnFailure,
             "--json" => output = CliOutput::Json,
             "--lang" => {
@@ -281,6 +284,7 @@ fn parse_gate(args: &[String]) -> Result<Command, String> {
         root,
         phase,
         strict,
+        taint,
         fail_fast,
         lang,
         skip,

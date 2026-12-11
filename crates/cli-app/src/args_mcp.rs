@@ -9,6 +9,15 @@ pub(crate) enum CliOutput {
     Json,
 }
 
+/// Whether `deslop gate` fails with exit code 2 when the emitted receipt is `TAINTED`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TaintPolicy {
+    /// Exit solely based on executed step results and `--strict`.
+    Allow,
+    /// Exit 2 whenever `receipt.tainted` is true.
+    Reject,
+}
+
 /// Target MCP client config format for `deslop mcp print`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum McpClientFilter {

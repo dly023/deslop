@@ -1,0 +1,4 @@
+#!/bin/sh
+# Fast D0 static checks on every commit (sub-second after first build).
+set -eu
+exec cargo run -q --bin deslop -- check --strict

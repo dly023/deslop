@@ -54,4 +54,15 @@ deslop mcp install --provider all --dry-run
 deslop mcp                                # run the Model Context Protocol (MCP) server over stdio JSON-RPC 2.0
 ```
 
+## Developing `deslop` itself
+
+Run this once after cloning to enforce dogfooded git hooks:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+- `pre-commit`: runs `deslop check --strict` before every commit.
+- `pre-push`: runs `deslop gate --phase post-build --strict --require-untainted` and refuses to push unless the receipt is `CLEAN (UNTAINTED)`.
+
 For full crate layering and design invariants, see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).

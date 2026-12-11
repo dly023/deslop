@@ -405,3 +405,76 @@ fn cli_dsm_reports_strictly_lower_triangular_workspace() {
     assert!(out.contains("\"upper_violations\": []"), "got: {out}");
     assert!(out.contains("core-contract"), "got: {out}");
 }
+
+#[test]
+fn cli_gate_require_untainted_rejects_dirty_tree_and_passes_clean_tree() {
+    let dir = temp_repo("gate-untainted");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"clean_gate\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/lib.rs"), "pub fn ok() -> i32 { 1 }\n").unwrap();
+
+    for args in [
+        ["init"].as_slice(),
+        &["config", "user.email", "test@example.com"],
+        &["config", "user.name", "Test"],
+        &["add", "."],
+        &["commit", "-m", "init"],
+    ] {
+        let ok = Command::new("git")
+            .args(args)
+            .current_dir(&dir)
+            .status()
+            .unwrap();
+        assert!(ok.success(), "git {args:?} failed");
+    }
+
+    let clean_gate = Command::new(bin_path())
+        .args([
+            "gate",
+            "--phase",
+            "pre-commit",
+            "--strict",
+            "--require-untainted",
+            "--cwd",
+            &dir.to_string_lossy(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        clean_gate.status.code(),
+        Some(0),
+        "expected clean tree pass, stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&clean_gate.stdout),
+        String::from_utf8_lossy(&clean_gate.stderr)
+    );
+
+    fs::write(dir.join("src/lib.rs"), "pub fn ok() -> i32 { 2 }\n").unwrap();
+    let dirty_gate = Command::new(bin_path())
+        .args([
+            "gate",
+            "--phase",
+            "pre-commit",
+            "--strict",
+            "--require-untainted",
+            "--cwd",
+            &dir.to_string_lossy(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        dirty_gate.status.code(),
+        Some(2),
+        "expected dirty tree exit 2, stdout:\n{}",
+        String::from_utf8_lossy(&dirty_gate.stdout)
+    );
+    assert!(
+        String::from_utf8_lossy(&dirty_gate.stdout).contains("TAINTED"),
+        "expected TAINTED in stdout"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
