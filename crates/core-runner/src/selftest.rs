@@ -197,14 +197,8 @@ fn run_planted_fixture(
     let bad_dir = case_dir.join("broken");
     let good_dir = case_dir.join("clean");
 
-    let bad_src_owned = if fixture.bad_src == "__DYNAMIC_SECRET__" {
-        format!("const K: &str = \"{}{}\";\n", "ghp_", "abcdefghijklmnop")
-    } else {
-        fixture.bad_src.to_string()
-    };
-
-    if let Err(err) = write_fixture_tree(&bad_dir, fixture, &bad_src_owned)
-        .and_then(|()| write_fixture_tree(&good_dir, fixture, fixture.good_src))
+    if let Err(err) = write_probe_tree(&bad_dir, fixture.bad_files)
+        .and_then(|()| write_probe_tree(&good_dir, fixture.good_files))
     {
         return SelftestRow {
             id: fixture.id,
@@ -332,28 +326,18 @@ fn write_probe_tree(dir: &Path, files: &[(&str, &str)]) -> Result<(), String> {
         if let Some(p) = full.parent() {
             fs::create_dir_all(p).map_err(|e| e.to_string())?;
         }
-        fs::write(&full, body).map_err(|e| e.to_string())?;
+        let content = match *body {
+            "__DYNAMIC_SECRET__" => {
+                format!("const K: &str = \"{}{}\";\n", "ghp_", "abcdefghijklmnop")
+            }
+            "__DYNAMIC_SECRET_WRITE__" => format!(
+                "pub fn save() {{ let _ = std::fs::write(\"{}{}\", b\"x\"); }}\n",
+                "secret", ".json"
+            ),
+            other => other.to_string(),
+        };
+        fs::write(&full, content).map_err(|e| e.to_string())?;
     }
-    Ok(())
-}
-
-fn write_fixture_tree(
-    dir: &Path,
-    fixture: &PlantedFixture,
-    source_body: &str,
-) -> Result<(), String> {
-    if let Some((manifest_rel, manifest_body)) = fixture.manifest {
-        let m_path = dir.join(manifest_rel);
-        if let Some(p) = m_path.parent() {
-            fs::create_dir_all(p).map_err(|e| e.to_string())?;
-        }
-        fs::write(&m_path, manifest_body).map_err(|e| e.to_string())?;
-    }
-    let src_path = dir.join(fixture.rel_file);
-    if let Some(p) = src_path.parent() {
-        fs::create_dir_all(p).map_err(|e| e.to_string())?;
-    }
-    fs::write(&src_path, source_body).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -466,13 +450,24 @@ fn sample_receipt(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
+    use core_scanner::rules::CORE_RULES;
 
     #[test]
     fn selftest_catches_core_and_receipt_defects() {
         let rep = run_selftest(&[], SelftestKeepMode::Cleanup);
         assert!(rep.passed, "expected selftest pass, got: {:?}", rep.rows);
-        assert_eq!(rep.total, 4);
+        assert_eq!(rep.total, 10);
         assert!(rep.scratch_dir.is_none());
+    }
+
+    #[test]
+    fn selftest_core_fixtures_cover_every_core_rule() {
+        let expected: BTreeSet<&str> = CORE_RULES.iter().map(|r| r.id).collect();
+        let covered: BTreeSet<&str> = PLANTED_FIXTURES.iter().map(|f| f.expected_rule).collect();
+        assert_eq!(covered, expected);
+        assert_eq!(PLANTED_FIXTURES.len(), CORE_RULES.len());
     }
 }
