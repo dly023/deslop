@@ -64,6 +64,12 @@ fn is_valid_ymd(date: &str) -> bool {
     if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
         return false;
     }
+    if !bytes[0..4].iter().all(u8::is_ascii_digit)
+        || !bytes[5..7].iter().all(u8::is_ascii_digit)
+        || !bytes[8..10].iter().all(u8::is_ascii_digit)
+    {
+        return false;
+    }
     let Ok(year) = date[0..4].parse::<u32>() else {
         return false;
     };
@@ -125,5 +131,70 @@ mod tests {
             check_expiry("2026-02-30", "2026-01-02"),
             ExpiryCheck::InvalidDate
         );
+        assert_eq!(
+            check_expiry("+026-01-01", "2026-01-02"),
+            ExpiryCheck::InvalidDate
+        );
+        assert_eq!(
+            check_expiry("2026-+1-01", "2026-01-02"),
+            ExpiryCheck::InvalidDate
+        );
+        assert_eq!(
+            check_expiry("2026-01-+1", "2026-01-02"),
+            ExpiryCheck::InvalidDate
+        );
+        assert_eq!(check_expiry("2026-01-01", "bad"), ExpiryCheck::InvalidDate);
+        assert_eq!(
+            check_expiry("2026/01/01", "2026-01-02"),
+            ExpiryCheck::InvalidDate
+        );
+        assert_eq!(
+            check_expiry("2026-01/01", "2026-01-02"),
+            ExpiryCheck::InvalidDate
+        );
+        assert_eq!(
+            check_expiry("2026-00-01", "2026-01-02"),
+            ExpiryCheck::InvalidDate
+        );
+        assert_eq!(
+            check_expiry("2026-13-01", "2026-01-02"),
+            ExpiryCheck::InvalidDate
+        );
+        assert_eq!(
+            check_expiry("2026-01-00", "2026-01-02"),
+            ExpiryCheck::InvalidDate
+        );
+        assert_eq!(
+            check_expiry("2026-04-30", "2026-01-02"),
+            ExpiryCheck::Active
+        );
+        assert_eq!(
+            check_expiry("2026-04-31", "2026-01-02"),
+            ExpiryCheck::InvalidDate
+        );
+        assert_eq!(
+            check_expiry("2000-02-29", "2000-02-28"),
+            ExpiryCheck::Active
+        );
+        assert_eq!(
+            check_expiry("1900-02-29", "2026-01-02"),
+            ExpiryCheck::InvalidDate
+        );
+        assert_eq!(
+            check_expiry("2024-02-29", "2024-02-29"),
+            ExpiryCheck::Active
+        );
+        assert_eq!(
+            check_expiry("2025-02-29", "2026-01-02"),
+            ExpiryCheck::InvalidDate
+        );
+        assert_eq!(format_unix_secs_utc(951_782_400), "2000-02-29T00:00:00Z");
+        assert_eq!(format_unix_secs_utc(946_598_400), "1999-12-31T00:00:00Z");
+        assert_eq!(format_unix_secs_utc(920_246_400), "1999-03-01T00:00:00Z");
+        assert_eq!(format_unix_secs_utc(1_709_251_200), "2024-03-01T00:00:00Z");
+        assert_eq!(format_unix_secs_utc(3_661), "1970-01-01T01:01:01Z");
+        assert_eq!(format_unix_secs_utc(720), "1970-01-01T00:12:00Z");
+        assert!(today_ymd().len() == 10 && today_ymd().as_str() >= "2026-01-01");
+        assert!(now_utc_iso8601().ends_with('Z') && now_utc_iso8601().as_str() >= "2026-01-01");
     }
 }

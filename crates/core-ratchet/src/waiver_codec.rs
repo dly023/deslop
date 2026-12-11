@@ -220,3 +220,40 @@ fn waiver_error_finding(
         snippet: String::new(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_waivers_json_normalizes_file_and_reports_one_based_entry_index() {
+        let ok_json = r#"{
+          "schema_version": 1,
+          "waivers": [
+            {
+              "rule": "RUST_PROD_UNWRAP",
+              "reason": "Legacy parser boundary validated at startup",
+              "file": " src/lib.rs ",
+              "added_at": "2026-01-01T00:00:00Z"
+            },
+            {
+              "rule": "RUST_PROD_EXPECT",
+              "reason": "Compile-time regex constant verified by unit tests",
+              "file": "   ",
+              "added_at": "2026-01-01T00:00:00Z"
+            }
+          ]
+        }"#;
+        let (waivers, errs) = parse_waivers_json(ok_json, ".deslop/waivers.json");
+        assert!(errs.is_empty());
+        assert_eq!(waivers.len(), 2);
+        assert_eq!(waivers[0].file.as_deref(), Some("src/lib.rs"));
+        assert_eq!(waivers[1].file, None);
+
+        let bad_json = r#"{"schema_version": 1, "waivers": [123]}"#;
+        let (bad_waivers, bad_errs) = parse_waivers_json(bad_json, ".deslop/waivers.json");
+        assert!(bad_waivers.is_empty());
+        assert_eq!(bad_errs.len(), 1);
+        assert!(bad_errs[0].what.contains("#1"), "got: {}", bad_errs[0].what);
+    }
+}

@@ -4,6 +4,11 @@ examine_globs = [
   "crates/core-ratchet/src/ratchet.rs",
   "crates/core-ratchet/src/waiver.rs",
   "crates/core-ratchet/src/reason.rs",
+  "crates/core-ratchet/src/waiver_codec.rs",
+  "crates/core-contract/src/time.rs",
+  "crates/core-contract/src/config.rs",
+  "crates/core-scanner/src/dag.rs",
+  "crates/core-scanner/src/walker.rs",
   "crates/pack-rust/src/ast/*.rs",
 ]
 timeout_multiplier = 3.0

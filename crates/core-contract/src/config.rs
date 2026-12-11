@@ -164,6 +164,24 @@ disabled_rules = []
             }
         );
 
+        let no_def_only = parse_repo_config("rust_no_default_features = true\n").unwrap();
+        assert_eq!(
+            no_def_only.rust_feature_selection,
+            RustFeatureSelection::Selected {
+                default_features: DefaultFeaturesMode::DisableDefault,
+                features: Vec::new(),
+            }
+        );
+
+        let feat_only = parse_repo_config("rust_features = [\"alloc\"]\n").unwrap();
+        assert_eq!(
+            feat_only.rust_feature_selection,
+            RustFeatureSelection::Selected {
+                default_features: DefaultFeaturesMode::IncludeDefault,
+                features: vec!["alloc".to_string()],
+            }
+        );
+
         let all = parse_repo_config("rust_all_features = true\n").unwrap();
         assert_eq!(
             all.rust_feature_selection,
@@ -173,5 +191,24 @@ disabled_rules = []
         let bad = parse_repo_config("rust_all_features = true\nrust_features = [\"serde\"]\n")
             .unwrap_err();
         assert!(bad.contains("cannot be combined"), "got: {bad}");
+    }
+
+    #[test]
+    fn load_repo_config_defaults_when_missing_and_reads_present_file() {
+        let dir = std::env::temp_dir().join(format!("deslop-cfg-load-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let absent = load_repo_config(&dir).unwrap();
+        assert_eq!(
+            absent.max_prod_file_lines,
+            RepoConfig::default().max_prod_file_lines
+        );
+
+        fs::write(dir.join("deslop.toml"), "max_prod_file_lines = 123\n").unwrap();
+        let present = load_repo_config(&dir).unwrap();
+        assert_eq!(present.max_prod_file_lines, 123);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

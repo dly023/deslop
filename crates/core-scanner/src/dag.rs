@@ -362,4 +362,51 @@ mod tests {
             "expected target-specific dep finding, got: {findings:?}"
         );
     }
+
+    #[test]
+    fn dag_allows_downward_pack_and_cli_edges_and_detects_cycles() {
+        let dir = std::env::temp_dir().join(format!("deslop-dag-cycles-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("crates/core-a")).unwrap();
+        fs::create_dir_all(dir.join("crates/pack-a")).unwrap();
+        fs::create_dir_all(dir.join("crates/cli-a")).unwrap();
+
+        fs::write(
+            dir.join("crates/core-a/Cargo.toml"),
+            "[package]\nname = \"core-a\"\n[dependencies]\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("crates/pack-a/Cargo.toml"),
+            "[package]\nname = \"pack-a\"\n[dependencies]\ncore-a.workspace = true\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("crates/cli-a/Cargo.toml"),
+            "[package]\nname = \"cli-a\"\n[dependencies]\npack-a.workspace = true\n",
+        )
+        .unwrap();
+
+        let layers = vec!["core".into(), "pack".into(), "cli".into()];
+        let clean = check_workspace_dag(&dir, &layers, &[]);
+        assert!(clean.is_empty(), "expected clean DAG, got: {clean:?}");
+
+        fs::write(
+            dir.join("crates/core-a/Cargo.toml"),
+            "[package]\nname = \"core-a\"\n[dependencies]\ncli-a.workspace = true\n",
+        )
+        .unwrap();
+        let cyclic = check_workspace_dag(&dir, &[], &[]);
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(cyclic.len(), 1);
+        assert!(cyclic[0].what.contains("cycle"), "got: {:?}", cyclic[0]);
+        assert!(
+            cyclic[0]
+                .what
+                .contains("cli-a -> pack-a -> core-a -> cli-a"),
+            "expected full cycle path, got: {:?}",
+            cyclic[0]
+        );
+    }
 }
