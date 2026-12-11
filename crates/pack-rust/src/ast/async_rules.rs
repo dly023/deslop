@@ -12,7 +12,6 @@ use syn::{
     Path, Stmt, TraitItemFn,
 };
 
-use crate::ast::regions::has_test_attr;
 use crate::scan_checks::make_finding;
 use crate::strip::StrippedLine;
 
@@ -59,7 +58,7 @@ struct AsyncRulesVisitor<'a> {
 
 impl AsyncRulesVisitor<'_> {
     fn emit(&mut self, rule_id: &'static str, line_no: usize) {
-        if line_no == 0 || is_test_line(self.stripped, line_no) {
+        if is_test_line(self.stripped, line_no) {
             return;
         }
         let raw_line = self
@@ -70,6 +69,21 @@ impl AsyncRulesVisitor<'_> {
             .trim();
         self.findings
             .push(make_finding(rule_id, self.file, line_no, raw_line));
+    }
+
+    fn with_async_scope(
+        &mut self,
+        asyncness: Option<syn::token::Async>,
+        f: impl FnOnce(&mut Self),
+    ) {
+        let prev = self.async_depth;
+        if asyncness.is_some() {
+            self.async_depth += 1;
+        } else {
+            self.async_depth = 0;
+        }
+        f(self);
+        self.async_depth = prev;
     }
 
     fn scan_mutex_block(&mut self, block: &Block) {
@@ -92,60 +106,22 @@ impl AsyncRulesVisitor<'_> {
 }
 
 impl<'ast> Visit<'ast> for AsyncRulesVisitor<'_> {
-    fn visit_item(&mut self, item: &'ast Item) {
-        let test_item = match item {
-            Item::Mod(m) => has_test_attr(&m.attrs),
-            Item::Fn(f) => has_test_attr(&f.attrs),
-            Item::Impl(i) => has_test_attr(&i.attrs),
-            Item::Trait(t) => has_test_attr(&t.attrs),
-            _ => false,
-        };
-        if test_item {
-            return;
-        }
-        visit::visit_item(self, item);
-    }
-
     fn visit_item_fn(&mut self, node: &'ast ItemFn) {
-        if has_test_attr(&node.attrs) {
-            return;
-        }
-        let prev = self.async_depth;
-        if node.sig.asyncness.is_some() {
-            self.async_depth += 1;
-        } else {
-            self.async_depth = 0;
-        }
-        visit::visit_item_fn(self, node);
-        self.async_depth = prev;
+        self.with_async_scope(node.sig.asyncness, |s| {
+            visit::visit_item_fn(s, node);
+        });
     }
 
     fn visit_impl_item_fn(&mut self, node: &'ast ImplItemFn) {
-        if has_test_attr(&node.attrs) {
-            return;
-        }
-        let prev = self.async_depth;
-        if node.sig.asyncness.is_some() {
-            self.async_depth += 1;
-        } else {
-            self.async_depth = 0;
-        }
-        visit::visit_impl_item_fn(self, node);
-        self.async_depth = prev;
+        self.with_async_scope(node.sig.asyncness, |s| {
+            visit::visit_impl_item_fn(s, node);
+        });
     }
 
     fn visit_trait_item_fn(&mut self, node: &'ast TraitItemFn) {
-        if has_test_attr(&node.attrs) {
-            return;
-        }
-        let prev = self.async_depth;
-        if node.sig.asyncness.is_some() {
-            self.async_depth += 1;
-        } else {
-            self.async_depth = 0;
-        }
-        visit::visit_trait_item_fn(self, node);
-        self.async_depth = prev;
+        self.with_async_scope(node.sig.asyncness, |s| {
+            visit::visit_trait_item_fn(s, node);
+        });
     }
 
     fn visit_expr_async(&mut self, node: &'ast ExprAsync) {
@@ -155,14 +131,9 @@ impl<'ast> Visit<'ast> for AsyncRulesVisitor<'_> {
     }
 
     fn visit_expr_closure(&mut self, node: &'ast ExprClosure) {
-        let prev = self.async_depth;
-        if node.asyncness.is_some() {
-            self.async_depth += 1;
-        } else {
-            self.async_depth = 0;
-        }
-        visit::visit_expr_closure(self, node);
-        self.async_depth = prev;
+        self.with_async_scope(node.asyncness, |s| {
+            visit::visit_expr_closure(s, node);
+        });
     }
 
     fn visit_block(&mut self, node: &'ast Block) {
@@ -178,9 +149,7 @@ impl<'ast> Visit<'ast> for AsyncRulesVisitor<'_> {
             && self.is_blocking_path(&ep.path)
         {
             let line_no = node.span().start().line;
-            if line_no > 0
-                && !is_test_line(self.stripped, line_no)
-                && self.reported_blocking_lines.insert(line_no)
+            if !is_test_line(self.stripped, line_no) && self.reported_blocking_lines.insert(line_no)
             {
                 self.emit("RUST_BLOCKING_IN_ASYNC", line_no);
             }
@@ -242,12 +211,6 @@ fn stmt_contains_await(stmt: &Stmt) -> bool {
     finder.found
 }
 
-fn expr_contains_await(expr: &Expr) -> bool {
-    let mut finder = AwaitFinder { found: false };
-    finder.visit_expr(expr);
-    finder.found
-}
-
 fn stmt_dropped_ident(stmt: &Stmt) -> Option<String> {
     let expr = match stmt {
         Stmt::Expr(e, _) => e,
@@ -281,9 +244,6 @@ fn stmt_guard_binding(stmt: &Stmt) -> Option<(String, usize)> {
     };
     let init = local.init.as_ref()?;
     let binding = extract_binding_ident(&local.pat)?;
-    if expr_contains_await(&init.expr) {
-        return None;
-    }
     let core_expr = unwrap_guard_wrappers(&init.expr);
     let Expr::MethodCall(call) = core_expr else {
         return None;
@@ -312,7 +272,6 @@ fn unwrap_expr_parens(mut expr: &Expr) -> &Expr {
     loop {
         match expr {
             Expr::Paren(p) => expr = &p.expr,
-            Expr::Group(g) => expr = &g.expr,
             _ => return expr,
         }
     }
@@ -334,98 +293,4 @@ fn unwrap_guard_wrappers(mut expr: &Expr) -> &Expr {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ast::regions::strip_rust_with_parsed_ast;
-    use core_contract::types::{FileScope, Lang};
-    use core_scanner::walker::new_scanned_file;
-
-    fn scan_async_src(src: &str) -> Vec<Finding> {
-        let file = new_scanned_file(
-            "src/lib.rs".to_string(),
-            "src/lib.rs".into(),
-            Lang::Rust,
-            FileScope::Production,
-        );
-        let raw_lines: Vec<&str> = src.lines().collect();
-        let parsed = syn::parse_file(src).unwrap();
-        let stripped = strip_rust_with_parsed_ast(src, Some(&parsed));
-        let full_code: String = stripped
-            .iter()
-            .filter(|l| !l.in_test)
-            .map(|l| l.code.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
-        let mut findings = Vec::new();
-        collect_async_findings(
-            &file,
-            &raw_lines,
-            &stripped,
-            &parsed,
-            &full_code,
-            &mut findings,
-        );
-        findings
-    }
-
-    #[test]
-    fn flags_mutex_across_await_basic_multiline_and_nested_if() {
-        let basic = "async fn f(m: &std::sync::Mutex<i32>) {\n    let _g = m.lock();\n    fetch().await;\n}\n";
-        let hits = scan_async_src(basic);
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].rule_id, "RUST_MUTEX_ACROSS_AWAIT");
-        assert_eq!(hits[0].line, 2);
-
-        let multiline = "async fn f(m: &std::sync::Mutex<i32>) {\n    let g = m\n        .lock()\n        .unwrap();\n    fetch().await;\n}\n";
-        let multi_hits = scan_async_src(multiline);
-        assert_eq!(multi_hits.len(), 1);
-        assert_eq!(multi_hits[0].rule_id, "RUST_MUTEX_ACROSS_AWAIT");
-        assert_eq!(multi_hits[0].line, 2);
-
-        let nested_if = "async fn f(m: &std::sync::Mutex<i32>, ok: bool) {\n    let g = m.lock();\n    if ok {\n        fetch().await;\n    }\n    let _ = g;\n}\n";
-        let nested_hits = scan_async_src(nested_if);
-        assert_eq!(nested_hits.len(), 1);
-        assert_eq!(nested_hits[0].rule_id, "RUST_MUTEX_ACROSS_AWAIT");
-        assert_eq!(nested_hits[0].line, 2);
-    }
-
-    #[test]
-    fn ignores_safe_mutex_patterns() {
-        let chained = "async fn f(m: &std::sync::Mutex<Vec<u8>>) {\n    let n = m.lock().unwrap().len();\n    fetch(n).await;\n}\n";
-        assert!(scan_async_src(chained).is_empty());
-
-        let dropped = "async fn f(m: &std::sync::Mutex<i32>) {\n    let g = m.lock().unwrap();\n    let _v = *g;\n    drop(g);\n    fetch().await;\n}\n";
-        assert!(scan_async_src(dropped).is_empty());
-
-        let tokio_lock = "async fn f(m: &tokio::sync::Mutex<i32>) {\n    let _g = m.lock().await;\n    fetch().await;\n}\n";
-        assert!(scan_async_src(tokio_lock).is_empty());
-
-        let sync_fn = "fn f(m: &std::sync::Mutex<i32>) {\n    let _g = m.lock();\n}\n";
-        assert!(scan_async_src(sync_fn).is_empty());
-
-        let inner_scope = "async fn f(m: &std::sync::Mutex<i32>) {\n    {\n        let _g = m.lock();\n    }\n    fetch().await;\n}\n";
-        assert!(scan_async_src(inner_scope).is_empty());
-    }
-
-    #[test]
-    fn flags_blocking_in_async_and_allows_spawn_blocking_closure() {
-        let std_fs = "async fn f() {\n    let _ = std::fs::read(\"a\");\n}\n";
-        let h1 = scan_async_src(std_fs);
-        assert_eq!(h1.len(), 1);
-        assert_eq!(h1[0].rule_id, "RUST_BLOCKING_IN_ASYNC");
-
-        let imported_fs = "use std::fs;\nasync fn f() {\n    let _ = fs::read(\"a\");\n}\n";
-        let h2 = scan_async_src(imported_fs);
-        assert_eq!(h2.len(), 1);
-        assert_eq!(h2[0].rule_id, "RUST_BLOCKING_IN_ASYNC");
-
-        let spawn_blocking = "async fn f() {\n    let _ = tokio::task::spawn_blocking(|| std::fs::read(\"a\"));\n}\n";
-        assert!(scan_async_src(spawn_blocking).is_empty());
-
-        let sync_only = "fn f() {\n    let _ = std::fs::read(\"a\");\n}\n";
-        assert!(scan_async_src(sync_only).is_empty());
-
-        let tokio_fs = "async fn f() {\n    let _ = tokio::fs::read(\"a\").await;\n}\n";
-        assert!(scan_async_src(tokio_fs).is_empty());
-    }
-}
+mod tests;

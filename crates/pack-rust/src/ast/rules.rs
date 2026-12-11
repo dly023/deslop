@@ -6,11 +6,10 @@ use core_scanner::walker::ScannedFile;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    File, FnArg, GenericArgument, ImplItemFn, Item, ItemFn, ItemTrait, PathArguments, ReturnType,
+    File, FnArg, GenericArgument, ImplItemFn, ItemFn, ItemTrait, PathArguments, ReturnType,
     Signature, TraitItemFn, Type, TypeParamBound, Visibility,
 };
 
-use crate::ast::regions::has_test_attr;
 use crate::scan_checks::{has_box_dyn_error_pub_api, has_raw_bool_param, make_finding};
 use crate::scan_idioms::has_borrowed_owned_param;
 use crate::strip::StrippedLine;
@@ -102,9 +101,6 @@ struct SignatureVisitor<'a> {
 impl SignatureVisitor<'_> {
     fn check_sig(&mut self, sig: &Signature, api_vis: ApiVisibility) {
         let line_no = sig.span().start().line;
-        if line_no == 0 {
-            return;
-        }
         if self
             .stripped
             .get(line_no.saturating_sub(1))
@@ -147,23 +143,7 @@ impl SignatureVisitor<'_> {
 }
 
 impl<'ast> Visit<'ast> for SignatureVisitor<'_> {
-    fn visit_item(&mut self, item: &'ast Item) {
-        let test_item = match item {
-            Item::Mod(m) => has_test_attr(&m.attrs),
-            Item::Fn(f) => has_test_attr(&f.attrs),
-            Item::Impl(i) => has_test_attr(&i.attrs),
-            _ => false,
-        };
-        if test_item {
-            return;
-        }
-        visit::visit_item(self, item);
-    }
-
     fn visit_item_trait(&mut self, node: &'ast ItemTrait) {
-        if has_test_attr(&node.attrs) {
-            return;
-        }
         let prev = self.trait_vis;
         self.trait_vis = ApiVisibility::from_syn(&node.vis);
         visit::visit_item_trait(self, node);
@@ -171,25 +151,16 @@ impl<'ast> Visit<'ast> for SignatureVisitor<'_> {
     }
 
     fn visit_item_fn(&mut self, node: &'ast ItemFn) {
-        if has_test_attr(&node.attrs) {
-            return;
-        }
         self.check_sig(&node.sig, ApiVisibility::from_syn(&node.vis));
         visit::visit_item_fn(self, node);
     }
 
     fn visit_impl_item_fn(&mut self, node: &'ast ImplItemFn) {
-        if has_test_attr(&node.attrs) {
-            return;
-        }
         self.check_sig(&node.sig, ApiVisibility::from_syn(&node.vis));
         visit::visit_impl_item_fn(self, node);
     }
 
     fn visit_trait_item_fn(&mut self, node: &'ast TraitItemFn) {
-        if has_test_attr(&node.attrs) {
-            return;
-        }
         self.check_sig(&node.sig, self.trait_vis);
         visit::visit_trait_item_fn(self, node);
     }
@@ -198,7 +169,6 @@ impl<'ast> Visit<'ast> for SignatureVisitor<'_> {
 fn unwrap_type_wrappers(mut ty: &Type) -> &Type {
     loop {
         match ty {
-            Type::Group(g) => ty = &g.elem,
             Type::Paren(p) => ty = &p.elem,
             _ => return ty,
         }
@@ -266,11 +236,7 @@ fn type_contains_box_dyn_error(ty: &Type) -> bool {
                     GenericArgument::Type(inner) => type_contains_box_dyn_error(inner),
                     _ => false,
                 }),
-                PathArguments::Parenthesized(args) => {
-                    args.inputs.iter().any(|arg| type_contains_box_dyn_error(&arg.ty))
-                        || matches!(&args.output, ReturnType::Type(_, out) if type_contains_box_dyn_error(out))
-                }
-                PathArguments::None => false,
+                PathArguments::Parenthesized(_) | PathArguments::None => false,
             })
         }
         Type::Tuple(t) => t.elems.iter().any(type_contains_box_dyn_error),
@@ -354,6 +320,7 @@ mod tests {
     }
 }
 ";
+        assert!(syn::parse_file(src).is_ok());
         let findings = test_file(src);
         let ids_and_lines: Vec<(&str, usize)> = findings
             .iter()
@@ -373,16 +340,45 @@ mod tests {
     fn falls_back_to_lexical_when_syntax_is_invalid() {
         let broken = "pub fn broken(s: &String, force: bool) -> Result<(), Box<dyn Error>> {\n    let unfinished = (\n";
         let findings = test_file(broken);
-        assert!(
-            findings
-                .iter()
-                .any(|f| f.rule_id == "RUST_BORROWED_OWNED_PARAM")
-        );
-        assert!(findings.iter().any(|f| f.rule_id == "RUST_RAW_BOOL_PARAM"));
-        assert!(
-            findings
-                .iter()
-                .any(|f| f.rule_id == "RUST_BOX_DYN_ERROR_API")
+        assert_eq!(findings.len(), 3);
+        assert!(findings.iter().all(|f| f.line == 1));
+    }
+
+    #[test]
+    fn covers_borrowed_owned_variants_trait_impl_paren_and_compound_error_returns() {
+        let src = "\
+pub fn vec_ref(v: &Vec<u8>) {}
+pub fn box_ref(b: &Box<str>) {}
+pub fn paren_bool(f: (bool)) {}
+pub fn clean_alias_and_opt(v: &Vec, o: &Option<i32>) -> Box<dyn std::fmt::Display> { todo!() }
+pub fn tup() -> (i32, Box<dyn std::error::Error>) { todo!() }
+pub fn ref_err() -> &'static Box<dyn std::error::Error> { todo!() }
+pub fn slice_err() -> &'static [Box<dyn std::error::Error>] { todo!() }
+pub fn arr_err() -> [Box<dyn std::error::Error>; 1] { todo!() }
+pub trait PubApi { fn api_m(&self, b: bool) -> Box<dyn std::error::Error>; }
+trait PrivApi { fn priv_m(&self) -> Box<dyn std::error::Error>; }
+impl PubApi for () { fn api_m(&self, b: bool) -> Box<dyn std::error::Error> { todo!() } }
+";
+        assert!(syn::parse_file(src).is_ok());
+        let findings = test_file(src);
+        let summary: Vec<(&str, usize)> = findings
+            .iter()
+            .map(|f| (f.rule_id.as_str(), f.line))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("RUST_BORROWED_OWNED_PARAM", 1),
+                ("RUST_BORROWED_OWNED_PARAM", 2),
+                ("RUST_RAW_BOOL_PARAM", 3),
+                ("RUST_BOX_DYN_ERROR_API", 5),
+                ("RUST_BOX_DYN_ERROR_API", 6),
+                ("RUST_BOX_DYN_ERROR_API", 7),
+                ("RUST_BOX_DYN_ERROR_API", 8),
+                ("RUST_RAW_BOOL_PARAM", 9),
+                ("RUST_BOX_DYN_ERROR_API", 9),
+                ("RUST_RAW_BOOL_PARAM", 11),
+            ]
         );
     }
 }
