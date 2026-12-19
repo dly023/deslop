@@ -3,16 +3,17 @@
 use std::path::{Path, PathBuf};
 
 use core_contract::types::{Phase, Status, StepResult};
-use core_io::probe_tool;
-use core_runner::pack::{FailFastMode, GateContext, missing_tool_step};
-use core_runner::step_exec::{qualify_step_name, run_bounded_step, should_skip_step};
-use core_scanner::workspace_roots::WorkspaceRoots;
+use core_runner::pack::{FailFastMode, GateContext, missing_tool_step, resolve_gate_snapshot};
+use core_runner::step_exec::{qualify_step_name, run_bounded_step_timed, should_skip_step};
 
-/// Runs TypeScript D1 verification steps across discovered TS roots honoring `--skip` and `--fail-fast`.
+use crate::node_bin::resolve_node_bin;
+
+/// Runs TypeScript D1 verification steps across discovered TS roots honoring `--skip`, `--fail-fast`, and `gate_timeout_ms`.
 #[must_use]
 pub fn run_ts_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
-    let discovered = WorkspaceRoots::discover_on_disk(ctx.root);
-    let ts_roots = discovered.ts_roots();
+    let snapshot = resolve_gate_snapshot(ctx);
+    let ts_roots = snapshot.roots().ts_roots();
+    let timeout_ms = ctx.config.gate_timeout_ms;
     let targets: Vec<(String, PathBuf)> = if ts_roots.is_empty() {
         vec![(String::new(), ctx.root.to_path_buf())]
     } else {
@@ -29,7 +30,7 @@ pub fn run_ts_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
             .collect()
     };
 
-    type TsStepFn = fn(&Path) -> StepResult;
+    type TsStepFn = fn(&Path, &Path, u64) -> StepResult;
     let planned: &[(&str, TsStepFn)] = &[
         ("ts_typecheck", run_typecheck_step),
         ("ts_lint", run_lint_step),
@@ -43,7 +44,7 @@ pub fn run_ts_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
             if should_skip_step(ctx.skip_steps, name, &qualified) {
                 continue;
             }
-            let mut res = func(target_root);
+            let mut res = func(ctx.root, target_root, timeout_ms);
             res.name = qualified;
             let failed = res.status == Status::Fail;
             steps.push(res);
@@ -59,10 +60,17 @@ pub fn run_ts_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
             } else {
                 crate::tla::TargetLayout::MultiTarget
             };
-            let specs =
-                crate::tla::discover_tla_specs(ctx.root, target_root, sub, ctx.config, layout);
+            let specs = crate::tla::discover_tla_specs_in_snapshot(
+                ctx.root,
+                target_root,
+                sub,
+                ctx.config,
+                layout,
+                snapshot.files(),
+            );
             if !specs.is_empty() {
-                let mut res = crate::tla::run_tla_step(ctx.root, target_root, &specs);
+                let mut res =
+                    crate::tla::run_tla_step_timed(ctx.root, target_root, &specs, timeout_ms);
                 res.name = tla_name;
                 let failed = res.status == Status::Fail;
                 steps.push(res);
@@ -87,31 +95,26 @@ pub fn run_ts_build_steps(ctx: &GateContext<'_>) -> Vec<StepResult> {
             }
         }
         if !partition.unowned_root_specs.is_empty() {
-            let res = crate::tla::run_tla_step(ctx.root, ctx.root, &partition.unowned_root_specs);
+            let res = crate::tla::run_tla_step_timed(
+                ctx.root,
+                ctx.root,
+                &partition.unowned_root_specs,
+                timeout_ms,
+            );
             steps.push(res);
         }
     }
     steps
 }
 
-fn run_typecheck_step(root: &Path) -> StepResult {
-    if probe_tool("tsc", "--version", root).is_some() {
-        return run_bounded_step(
+fn run_typecheck_step(workspace_root: &Path, target_root: &Path, timeout_ms: u64) -> StepResult {
+    if let Some((bin, _ver)) = resolve_node_bin(workspace_root, target_root, "tsc", "--version") {
+        return run_bounded_step_timed(
             "ts_typecheck",
-            "tsc",
+            &bin,
             &["--noEmit"],
-            root,
-            "`tsc --noEmit` passed cleanly",
-            "`tsc --noEmit` reported TypeScript type errors.",
-        );
-    }
-    let local_tsc = root.join("node_modules/.bin/tsc");
-    if local_tsc.is_file() {
-        return run_bounded_step(
-            "ts_typecheck",
-            &local_tsc.to_string_lossy(),
-            &["--noEmit"],
-            root,
+            target_root,
+            timeout_ms,
             "`tsc --noEmit` passed cleanly",
             "`tsc --noEmit` reported TypeScript type errors.",
         );
@@ -122,33 +125,38 @@ fn run_typecheck_step(root: &Path) -> StepResult {
     )
 }
 
-fn run_lint_step(root: &Path) -> StepResult {
-    if probe_tool("oxlint", "--version", root).is_some() {
-        return run_bounded_step(
+fn run_lint_step(workspace_root: &Path, target_root: &Path, timeout_ms: u64) -> StepResult {
+    if let Some((bin, _ver)) = resolve_node_bin(workspace_root, target_root, "oxlint", "--version")
+    {
+        return run_bounded_step_timed(
             "ts_lint",
-            "oxlint",
+            &bin,
             &["."],
-            root,
+            target_root,
+            timeout_ms,
             "`oxlint` passed cleanly",
             "`oxlint` reported TypeScript lint errors.",
         );
     }
-    if probe_tool("biome", "--version", root).is_some() {
-        return run_bounded_step(
+    if let Some((bin, _ver)) = resolve_node_bin(workspace_root, target_root, "biome", "--version") {
+        return run_bounded_step_timed(
             "ts_lint",
-            "biome",
+            &bin,
             &["check", "."],
-            root,
+            target_root,
+            timeout_ms,
             "`biome check` passed cleanly",
             "`biome check` reported lint or formatting issues.",
         );
     }
-    if probe_tool("eslint", "--version", root).is_some() {
-        return run_bounded_step(
+    if let Some((bin, _ver)) = resolve_node_bin(workspace_root, target_root, "eslint", "--version")
+    {
+        return run_bounded_step_timed(
             "ts_lint",
-            "eslint",
+            &bin,
             &["."],
-            root,
+            target_root,
+            timeout_ms,
             "`eslint` passed cleanly",
             "`eslint` reported lint violations.",
         );
@@ -156,13 +164,14 @@ fn run_lint_step(root: &Path) -> StepResult {
     missing_tool_step("ts_lint", "bun add -d oxlint (or biome / eslint)")
 }
 
-fn run_knip_step(root: &Path) -> StepResult {
-    if probe_tool("knip", "--version", root).is_some() {
-        return run_bounded_step(
+fn run_knip_step(workspace_root: &Path, target_root: &Path, timeout_ms: u64) -> StepResult {
+    if let Some((bin, _ver)) = resolve_node_bin(workspace_root, target_root, "knip", "--version") {
+        return run_bounded_step_timed(
             "ts_knip",
-            "knip",
+            &bin,
             &[],
-            root,
+            target_root,
+            timeout_ms,
             "`knip` found zero unused TypeScript files or exports",
             "`knip` found dead files, exports, or unused dependencies.",
         );

@@ -90,7 +90,6 @@ const DEFAULT_SKIP_DIRS: &[&str] = &[
     "build",
     "vendor",
     ".deslop",
-    ".ohmyrust",
 ];
 
 struct CollectorBuilder<'a> {

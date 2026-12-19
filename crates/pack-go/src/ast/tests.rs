@@ -12,7 +12,7 @@ fn scan_go_src(path: &str, src: &str) -> Vec<Finding> {
         FileScope::Production,
     );
     let raw_lines: Vec<&str> = src.lines().collect();
-    scan_go_ast(&file, src, &raw_lines).unwrap()
+    scan_go_ast(&file, src, &raw_lines, &RepoConfig::default()).unwrap()
 }
 
 #[test]
@@ -175,7 +175,65 @@ fn ast_falls_back_to_lexical_when_go_syntax_is_invalid() {
         FileScope::Production,
     );
     let raw_lines: Vec<&str> = broken.lines().collect();
-    assert!(scan_go_ast(&file, broken, &raw_lines).is_none());
+    assert!(scan_go_ast(&file, broken, &raw_lines, &RepoConfig::default()).is_none());
+}
+
+#[test]
+fn ast_post_closure_exempts_gio_style_ui_mutation_and_honors_custom_render_type() {
+    let gio_src = r#"
+package view
+import "example.com/ui"
+func Update(cx *Ctx, sig *ui.Signal[int]) {
+    go func() {
+        cx.Post(func() {
+            sig.Set(1)
+        })
+    }()
+}
+func BadHttpPost(url string, sig *ui.Signal[int]) {
+    go func() {
+        http.Post(url, "application/json", nil)
+        sig.Set(2)
+    }()
+}
+"#;
+    let hits = scan_go_src("view.go", gio_src);
+    let bg_lines: Vec<usize> = hits
+        .iter()
+        .filter(|f| f.rule_id == "GO_BG_UI_MUTATION")
+        .map(|f| f.line)
+        .collect();
+    assert_eq!(
+        bg_lines,
+        vec![14],
+        "expected only BadHttpPost sig.Set: {hits:?}"
+    );
+
+    let custom_render_src = r#"
+package view
+func Render(sig *Signal[int]) app.View {
+    sig.Set(3)
+    return app.View{}
+}
+"#;
+    let file = new_scanned_file(
+        "view.go".to_string(),
+        "view.go".into(),
+        Lang::Go,
+        FileScope::Production,
+    );
+    let raw_lines: Vec<&str> = custom_render_src.lines().collect();
+    let cfg = RepoConfig {
+        go_ui_render_returns: vec!["app.View".to_string()],
+        ..RepoConfig::default()
+    };
+    let render_hits = scan_go_ast(&file, custom_render_src, &raw_lines, &cfg).unwrap();
+    assert!(
+        render_hits
+            .iter()
+            .any(|f| f.rule_id == "GO_VIEW_RENDER_SIGNAL_WRITE"),
+        "expected custom app.View render hit: {render_hits:?}"
+    );
 }
 
 #[test]

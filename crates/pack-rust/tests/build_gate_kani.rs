@@ -54,6 +54,7 @@ fn detects_kani_proofs_ignoring_target_and_triggers_only_on_pre_pr() {
         skip_steps: &skips,
         fail_fast: FailFastMode::RunAll,
         config: &cfg,
+        snapshot: None,
     };
     assert!(RustPack.run_build_steps(&no_kani_pre_pr).is_empty());
 
@@ -70,6 +71,7 @@ fn detects_kani_proofs_ignoring_target_and_triggers_only_on_pre_pr() {
         skip_steps: &skips,
         fail_fast: FailFastMode::RunAll,
         config: &cfg,
+        snapshot: None,
     };
     assert!(RustPack.run_build_steps(&post_build_ctx).is_empty());
 
@@ -79,6 +81,7 @@ fn detects_kani_proofs_ignoring_target_and_triggers_only_on_pre_pr() {
         skip_steps: &skips,
         fail_fast: FailFastMode::RunAll,
         config: &cfg,
+        snapshot: None,
     };
     let kani_steps = RustPack.run_build_steps(&pre_pr_ctx);
     assert_eq!(kani_steps.len(), 1);
@@ -97,6 +100,7 @@ fn detects_kani_proofs_ignoring_target_and_triggers_only_on_pre_pr() {
         skip_steps: &skip_kani,
         fail_fast: FailFastMode::RunAll,
         config: &cfg,
+        snapshot: None,
     };
     assert!(RustPack.run_build_steps(&skipped_ctx).is_empty());
 

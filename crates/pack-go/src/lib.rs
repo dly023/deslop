@@ -18,11 +18,38 @@ use core_io::probe_tool;
 use core_runner::pack::{
     DoctorCheck, GateContext, InitAction, LanguagePack, PackScan, ScanContext,
 };
-use core_scanner::workspace_roots::WorkspaceRoots;
+use core_scanner::workspace_roots::{WorkspaceRoots, WorkspaceSnapshot};
 
 /// Go verification pack.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct GoPack;
+
+fn go_provenance_from_roots(
+    root: &Path,
+    go_roots: &[String],
+) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+    let mut tools = BTreeMap::new();
+    if let Some(go_ver) = probe_tool("go", "version", root) {
+        tools.insert("go".to_string(), go_ver);
+    }
+    let mut locks = BTreeMap::new();
+    for sub in go_roots {
+        let sum_path = if sub.is_empty() {
+            root.join("go.sum")
+        } else {
+            root.join(sub).join("go.sum")
+        };
+        if let Ok(bytes) = fs::read(sum_path) {
+            let key = if sub.is_empty() {
+                "go.sum".to_string()
+            } else {
+                format!("{sub}/go.sum")
+            };
+            locks.insert(key, fnv1a_64_hex(&bytes));
+        }
+    }
+    (tools, locks)
+}
 
 impl LanguagePack for GoPack {
     fn lang(&self) -> Lang {
@@ -43,8 +70,14 @@ impl LanguagePack for GoPack {
             || !WorkspaceRoots::discover_on_disk(root).go_roots().is_empty()
     }
 
+    fn detect_in_snapshot(&self, root: &Path, snapshot: &WorkspaceSnapshot) -> bool {
+        root.join("go.mod").is_file()
+            || root.join("go.work").is_file()
+            || !snapshot.roots().go_roots().is_empty()
+    }
+
     fn scan_static(&self, ctx: &ScanContext<'_>) -> PackScan {
-        let mut scan = scan_source::scan_go_sources(ctx.files);
+        let mut scan = scan_source::scan_go_sources(ctx.files, ctx.config);
         scan.findings
             .extend(arch_boundary::check_go_arch_boundaries(ctx.root, ctx.files));
         scan
@@ -54,27 +87,16 @@ impl LanguagePack for GoPack {
         &self,
         root: &Path,
     ) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
-        let mut tools = BTreeMap::new();
-        if let Some(go_ver) = probe_tool("go", "version", root) {
-            tools.insert("go".to_string(), go_ver);
-        }
-        let mut locks = BTreeMap::new();
-        for sub in WorkspaceRoots::discover_on_disk(root).go_roots() {
-            let sum_path = if sub.is_empty() {
-                root.join("go.sum")
-            } else {
-                root.join(sub).join("go.sum")
-            };
-            if let Ok(bytes) = fs::read(sum_path) {
-                let key = if sub.is_empty() {
-                    "go.sum".to_string()
-                } else {
-                    format!("{sub}/go.sum")
-                };
-                locks.insert(key, fnv1a_64_hex(&bytes));
-            }
-        }
-        (tools, locks)
+        let roots = WorkspaceRoots::discover_on_disk(root);
+        go_provenance_from_roots(root, roots.go_roots())
+    }
+
+    fn collect_provenance_in_snapshot(
+        &self,
+        root: &Path,
+        snapshot: &WorkspaceSnapshot,
+    ) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+        go_provenance_from_roots(root, snapshot.roots().go_roots())
     }
 
     fn run_build_steps(&self, ctx: &GateContext<'_>) -> Vec<StepResult> {

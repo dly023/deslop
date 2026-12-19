@@ -50,7 +50,8 @@ deslop ai sync --check                    # verify zero drift in CI
 deslop ai crate-context --write           # emit edition, MSRV, dependencies & ecosystem guidance to .deslop/crate-context.md
 deslop ai crate-context --crate serde     # inspect real pub API & features offline from workspace or $CARGO_HOME
 deslop mcp print --client all             # print exact stdio MCP config snippets for Claude, Codex, Cursor & Antigravity
-deslop mcp install --provider all --dry-run
+deslop mcp install --provider all --dry-run # manage Claude/Codex CLIs and atomic Cursor/Antigravity JSON configs
+deslop mcp status --json                  # inspect registration status across all 4 MCP clients
 deslop mcp                                # run the Model Context Protocol (MCP) server over stdio JSON-RPC 2.0
 ```
 

@@ -210,29 +210,51 @@ pub(super) fn subtree_has_sql_concat(node: Node<'_>, bytes: &[u8]) -> bool {
     false
 }
 
-pub(super) fn is_reactive_ui_source(raw: &str) -> bool {
+pub(super) fn is_reactive_ui_source(raw: &str, post_funcs: &[String]) -> bool {
     raw.contains("NewSignal")
         || raw.contains("Signal[")
-        || raw.contains("PostUI")
-        || raw.contains("postUI")
         || raw.contains("/ui\"")
+        || raw.contains(".Post(func(")
+        || post_funcs.iter().any(|name| raw.contains(name.as_str()))
 }
 
-pub(super) fn is_post_ui_call(func_text: &str, field_name: Option<&str>) -> bool {
-    is_ui_post_ident(func_text) || field_name.is_some_and(is_ui_post_ident)
+pub(super) fn is_post_ui_call(
+    call_node: Node<'_>,
+    func_text: &str,
+    field_name: Option<&str>,
+    post_funcs: &[String],
+) -> bool {
+    if is_ui_post_ident(func_text, post_funcs)
+        || field_name.is_some_and(|f| is_ui_post_ident(f, post_funcs))
+    {
+        return true;
+    }
+    field_name == Some("Post")
+        && call_node
+            .child_by_field_name("arguments")
+            .is_some_and(|args| {
+                args.named_child_count() == 1
+                    && args
+                        .named_child(0)
+                        .is_some_and(|arg| arg.kind() == "func_literal")
+            })
 }
 
-fn is_ui_post_ident(name: &str) -> bool {
+fn is_ui_post_ident(name: &str, post_funcs: &[String]) -> bool {
     let bare = name.rsplit('.').next().unwrap_or(name);
-    bare.eq_ignore_ascii_case("postui") || bare.eq_ignore_ascii_case("post_ui")
+    post_funcs.iter().any(|cfg| bare.eq_ignore_ascii_case(cfg))
 }
 
-pub(super) fn is_ui_node_return_fn(node: Node<'_>, bytes: &[u8]) -> bool {
+pub(super) fn is_ui_node_return_fn(
+    node: Node<'_>,
+    bytes: &[u8],
+    render_returns: &[String],
+) -> bool {
     let Some(result) = node.child_by_field_name("result") else {
         return false;
     };
     let text = node_text(result, bytes);
-    text.contains("ui.Node")
+    render_returns.iter().any(|ty| text.contains(ty.as_str()))
 }
 
 pub(super) fn is_signal_mutation_call(field_name: Option<&str>, args: Option<Node<'_>>) -> bool {

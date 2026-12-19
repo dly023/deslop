@@ -6,9 +6,11 @@ use std::path::{Path, PathBuf};
 use core_contract::config::load_repo_config;
 use core_contract::types::{Layer, RepoConfig, Status, StepResult};
 use core_io::{normalize_rel_path, run_command_bounded, sanitize_terminal_text};
-use core_runner::step_exec::run_bounded_step;
-use core_scanner::walker::discover_files;
+use core_runner::step_exec::run_bounded_step_timed;
+use core_scanner::walker::{ScannedFile, discover_files};
 use core_scanner::workspace_roots::WorkspaceRoots;
+
+use crate::node_bin::{BinPlatform, local_bin_candidates};
 
 const TLA_INSTALL_HINT: &str = "Install: bun add -d tla (or npm install -D tla)";
 
@@ -50,16 +52,60 @@ pub fn discover_tla_specs(
     config: &RepoConfig,
     layout: TargetLayout,
 ) -> Vec<String> {
-    let mut specs = BTreeSet::new();
     let target_cfg = RepoConfig {
         exclude_dirs: exclude_dirs_for_target(&config.exclude_dirs, sub),
         ..RepoConfig::default()
     };
+    let mut specs = BTreeSet::new();
     for file in discover_files(target_root, &target_cfg) {
         if is_auto_tla_spec(&file.rel_path, &file.abs_path) {
             specs.insert(file.rel_path);
         }
     }
+    collect_configured_specs(workspace_root, target_root, sub, config, layout, &mut specs);
+    specs.into_iter().collect()
+}
+
+/// Snapshot-aware variant of `discover_tla_specs` avoiding a second directory walk.
+pub(crate) fn discover_tla_specs_in_snapshot(
+    workspace_root: &Path,
+    target_root: &Path,
+    sub: &str,
+    config: &RepoConfig,
+    layout: TargetLayout,
+    files: &[ScannedFile],
+) -> Vec<String> {
+    let mut specs = BTreeSet::new();
+    let clean_sub = sub.trim().trim_matches('/');
+    let prefix = if clean_sub.is_empty() {
+        String::new()
+    } else {
+        format!("{clean_sub}/")
+    };
+    for file in files {
+        let local_rel = if prefix.is_empty() {
+            file.rel_path.as_str()
+        } else if let Some(rest) = file.rel_path.strip_prefix(&prefix) {
+            rest
+        } else {
+            continue;
+        };
+        if is_auto_tla_spec(local_rel, &file.abs_path) {
+            specs.insert(local_rel.to_string());
+        }
+    }
+    collect_configured_specs(workspace_root, target_root, sub, config, layout, &mut specs);
+    specs.into_iter().collect()
+}
+
+fn collect_configured_specs(
+    workspace_root: &Path,
+    target_root: &Path,
+    sub: &str,
+    config: &RepoConfig,
+    layout: TargetLayout,
+    specs: &mut BTreeSet<String>,
+) {
     for raw in &config.ts_tla_specs {
         let Some(trimmed) = normalize_configured_spec(raw) else {
             continue;
@@ -79,7 +125,6 @@ pub fn discover_tla_specs(
             }
         }
     }
-    specs.into_iter().collect()
 }
 
 /// Classifies configured `ts_tla_specs` entries into unowned workspace-root specs vs. missing/invalid paths.
@@ -152,20 +197,56 @@ pub fn repo_has_tla_specs(root: &Path) -> bool {
     })
 }
 
+/// Snapshot-aware check for configured or auto-discovered `tla-ts` specs.
+pub(crate) fn snapshot_has_tla_specs(
+    root: &Path,
+    ts_roots: &[String],
+    files: &[ScannedFile],
+) -> bool {
+    let cfg = load_repo_config(root).unwrap_or_default();
+    if cfg.ts_tla_specs.iter().any(|s| !s.trim().is_empty()) {
+        return true;
+    }
+    if ts_roots.is_empty() {
+        return !discover_tla_specs_in_snapshot(
+            root,
+            root,
+            "",
+            &cfg,
+            TargetLayout::MultiTarget,
+            files,
+        )
+        .is_empty();
+    }
+    ts_roots.iter().any(|sub| {
+        let target_root = if sub.is_empty() {
+            root.to_path_buf()
+        } else {
+            root.join(sub)
+        };
+        !discover_tla_specs_in_snapshot(
+            root,
+            &target_root,
+            sub,
+            &cfg,
+            TargetLayout::MultiTarget,
+            files,
+        )
+        .is_empty()
+    })
+}
+
 /// Resolves a local or global `tla` executable for `target_root` without ever downloading from the network.
 pub(crate) fn resolve_tla_binary(
     workspace_root: &Path,
     target_root: &Path,
 ) -> Option<(String, String)> {
-    let mut candidates = Vec::new();
-    let local_bin = target_root.join("node_modules/.bin/tla");
-    if local_bin.is_file() {
-        candidates.push(local_bin.to_string_lossy().into_owned());
-    }
-    let ws_bin = workspace_root.join("node_modules/.bin/tla");
-    if ws_bin != local_bin && ws_bin.is_file() {
-        candidates.push(ws_bin.to_string_lossy().into_owned());
-    }
+    let mut candidates: Vec<String> =
+        local_bin_candidates(workspace_root, target_root, "tla", BinPlatform::current())
+            .into_iter()
+            .filter(|p| p.is_file())
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
     candidates.push("tla".to_string());
 
     for bin in candidates {
@@ -178,6 +259,15 @@ pub(crate) fn resolve_tla_binary(
 
 /// Resolves `tla` across the workspace root, any discovered TS sub-package `node_modules/.bin/tla`, or `PATH`.
 pub(crate) fn resolve_tla_binary_in_workspace(workspace_root: &Path) -> Option<(String, String)> {
+    let roots = WorkspaceRoots::discover_on_disk(workspace_root);
+    resolve_tla_binary_in_roots(workspace_root, roots.ts_roots())
+}
+
+/// Resolves `tla` across workspace root, pre-discovered `ts_roots`, or `PATH`.
+pub(crate) fn resolve_tla_binary_in_roots(
+    workspace_root: &Path,
+    ts_roots: &[String],
+) -> Option<(String, String)> {
     let mut seen = BTreeSet::new();
     let mut candidates = Vec::new();
     let push_local = |path: PathBuf, seen: &mut BTreeSet<String>, out: &mut Vec<String>| {
@@ -188,18 +278,30 @@ pub(crate) fn resolve_tla_binary_in_workspace(workspace_root: &Path) -> Option<(
             }
         }
     };
-    push_local(
-        workspace_root.join("node_modules/.bin/tla"),
-        &mut seen,
-        &mut candidates,
-    );
-    for sub in WorkspaceRoots::discover_on_disk(workspace_root).ts_roots() {
+    let names: &[&str] = if cfg!(windows) {
+        &["tla.cmd", "tla"]
+    } else {
+        &["tla"]
+    };
+    for name in names {
+        push_local(
+            workspace_root.join("node_modules/.bin").join(name),
+            &mut seen,
+            &mut candidates,
+        );
+    }
+    for sub in ts_roots {
         if !sub.is_empty() {
-            push_local(
-                workspace_root.join(sub).join("node_modules/.bin/tla"),
-                &mut seen,
-                &mut candidates,
-            );
+            for name in names {
+                push_local(
+                    workspace_root
+                        .join(sub)
+                        .join("node_modules/.bin")
+                        .join(name),
+                    &mut seen,
+                    &mut candidates,
+                );
+            }
         }
     }
     candidates.push("tla".to_string());
@@ -255,11 +357,12 @@ pub(crate) fn missing_specs_step(missing: &[String]) -> StepResult {
     }
 }
 
-/// Runs `tla-ts` model checking over `specs` at tier `Layer::RuntimeD2`.
-pub(crate) fn run_tla_step(
+/// Runs `tla-ts` model checking over `specs` at tier `Layer::RuntimeD2` with an explicit timeout.
+pub(crate) fn run_tla_step_timed(
     workspace_root: &Path,
     target_root: &Path,
     specs: &[String],
+    timeout_ms: u64,
 ) -> StepResult {
     let resolved = resolve_tla_binary(workspace_root, target_root)
         .or_else(|| resolve_tla_binary_in_workspace(workspace_root));
@@ -285,11 +388,12 @@ pub(crate) fn run_tla_step(
     );
     let fail_summary =
         "TLA-ts reported a formal invariant, deadlock, or temporal violation.".to_string();
-    let mut res = run_bounded_step(
+    let mut res = run_bounded_step_timed(
         "ts_tla",
         &bin,
         &spec_refs,
         target_root,
+        timeout_ms,
         &ok_summary,
         &fail_summary,
     );

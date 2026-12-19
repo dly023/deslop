@@ -28,11 +28,13 @@ pub(crate) enum McpClientFilter {
     All,
 }
 
-/// Target CLI provider for `deslop mcp install|uninstall`.
+/// Target provider for `deslop mcp install|uninstall`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum McpProvider {
     Claude,
     Codex,
+    Cursor,
+    Antigravity,
     All,
 }
 
@@ -164,10 +166,12 @@ fn parse_mcp_mutate(args: &[String], verb: McpMutateVerb) -> Result<McpAction, S
                 provider = Some(match raw.to_ascii_lowercase().as_str() {
                     "claude" | "claude-code" => McpProvider::Claude,
                     "codex" => McpProvider::Codex,
+                    "cursor" => McpProvider::Cursor,
+                    "antigravity" => McpProvider::Antigravity,
                     "all" | "both" => McpProvider::All,
                     other => {
                         return Err(format!(
-                            "Unknown provider '{other}' for `--provider`. Expected: claude, codex, or all."
+                            "Unknown provider '{other}' for `--provider`. Expected: claude, codex, cursor, antigravity, or all."
                         ));
                     }
                 });
@@ -193,7 +197,7 @@ fn parse_mcp_mutate(args: &[String], verb: McpMutateVerb) -> Result<McpAction, S
     }
 
     let chosen = provider.ok_or_else(|| {
-        "Missing required `--provider <claude|codex|all>`. Pass `--dry-run` to preview the exact registration commands first."
+        "Missing required `--provider <claude|codex|cursor|antigravity|all>`. Pass `--dry-run` to preview the exact registration commands or config changes first."
             .to_string()
     })?;
 

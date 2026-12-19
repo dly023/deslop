@@ -229,6 +229,80 @@ pub struct CustomRule {
     pub fix: String,
 }
 
+/// Default maximum duration in milliseconds for individual `deslop gate` steps.
+pub const DEFAULT_GATE_TIMEOUT_MS: u64 = 180_000;
+
+/// Default peer-isolated layer prefixes for `CORE_BOUNDARY_DAG`.
+#[must_use]
+pub fn default_isolated_layers() -> Vec<String> {
+    vec!["pack".to_string()]
+}
+
+/// Default backend RPC route prefixes checked by `WIRE_RAW_RPC_CALL`.
+#[must_use]
+pub fn default_wire_api_prefixes() -> Vec<String> {
+    vec!["/api/".to_string()]
+}
+
+/// Default codec file globs excluded from `WIRE_STRINGLY_JSON_SCRAPE`.
+#[must_use]
+pub fn default_wire_codec_globs() -> Vec<String> {
+    vec![
+        "**/*json.rs".to_string(),
+        "**/*codec.rs".to_string(),
+        "**/wire.rs".to_string(),
+    ]
+}
+
+/// Default backend event emission call/field prefixes for `WIRE_ORPHAN_EVENT_TOPIC`.
+#[must_use]
+pub fn default_wire_backend_event_prefixes() -> Vec<String> {
+    [
+        "emit_event(\"",
+        "emit(\"",
+        "publish_event(\"",
+        "event: \"",
+        "\"event\": \"",
+        "EmitEvent(\"",
+        "Emit(\"",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
+}
+
+/// Default frontend event subscription call prefixes for `WIRE_ORPHAN_EVENT_TOPIC`.
+#[must_use]
+pub fn default_wire_frontend_event_prefixes() -> Vec<String> {
+    [
+        "addEventListener(\"",
+        "addEventListener('",
+        "onEvent(\"",
+        "onEvent('",
+        "subscribe(\"",
+        "subscribe('",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
+}
+
+/// Default Go UI thread dispatcher identifiers exempted from `GO_BG_UI_MUTATION`.
+#[must_use]
+pub fn default_go_ui_post_funcs() -> Vec<String> {
+    vec![
+        "PostUI".to_string(),
+        "postUI".to_string(),
+        "post_ui".to_string(),
+    ]
+}
+
+/// Default Go UI render function return types checked by `GO_VIEW_RENDER_SIGNAL_WRITE`.
+#[must_use]
+pub fn default_go_ui_render_returns() -> Vec<String> {
+    vec!["ui.Node".to_string()]
+}
+
 /// Repository-level `deslop.toml` settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoConfig {
@@ -242,6 +316,10 @@ pub struct RepoConfig {
     pub layer_order: Vec<String>,
     /// Optional explicit crate order enforcing a strictly lower-triangular DSM within and across layers.
     pub crate_order: Vec<String>,
+    /// Layer prefixes whose sibling crates may not depend on each other laterally.
+    pub isolated_layers: Vec<String>,
+    /// Per-step timeout in milliseconds for `deslop gate` subprocess steps.
+    pub gate_timeout_ms: u64,
     /// Relative directory names skipped during scanning.
     pub exclude_dirs: Vec<String>,
     /// Explicitly disabled rule IDs.
@@ -250,8 +328,20 @@ pub struct RepoConfig {
     pub wire_dto_types: Vec<String>,
     /// Relative directories permitted to issue raw backend transport calls.
     pub wire_client_dirs: Vec<String>,
+    /// Backend RPC route prefixes checked by `WIRE_RAW_RPC_CALL`.
+    pub wire_api_prefixes: Vec<String>,
+    /// Globs exempted from `WIRE_STRINGLY_JSON_SCRAPE`.
+    pub wire_codec_globs: Vec<String>,
+    /// Backend event emission prefixes used by `WIRE_ORPHAN_EVENT_TOPIC`.
+    pub wire_backend_event_prefixes: Vec<String>,
+    /// Frontend event subscription prefixes used by `WIRE_ORPHAN_EVENT_TOPIC`.
+    pub wire_frontend_event_prefixes: Vec<String>,
     /// Mutually exclusive Cargo feature selection passed to `cargo clippy` / `test` / `doc`.
     pub rust_feature_selection: RustFeatureSelection,
+    /// Go UI thread dispatcher identifiers exempted from `GO_BG_UI_MUTATION`.
+    pub go_ui_post_funcs: Vec<String>,
+    /// Go UI render function return type substrings checked by `GO_VIEW_RENDER_SIGNAL_WRITE`.
+    pub go_ui_render_returns: Vec<String>,
     /// Optional strictly lower-triangular TypeScript directory layer order (e.g. `["domain", "app", "ui"]`).
     pub ts_layer_order: Vec<String>,
     /// Optional TypeScript/TLA+ spec paths checked by `tla-ts` on `pre-pr` (in addition to auto-discovered `*.tla.ts` and `*.tla`+`.cfg`).
@@ -279,11 +369,19 @@ impl Default for RepoConfig {
             max_prod_file_lines_by_lang: BTreeMap::new(),
             layer_order: Vec::new(),
             crate_order: Vec::new(),
+            isolated_layers: default_isolated_layers(),
+            gate_timeout_ms: DEFAULT_GATE_TIMEOUT_MS,
             exclude_dirs: Vec::new(),
             disabled_rules: Vec::new(),
             wire_dto_types: Vec::new(),
             wire_client_dirs: Vec::new(),
+            wire_api_prefixes: default_wire_api_prefixes(),
+            wire_codec_globs: default_wire_codec_globs(),
+            wire_backend_event_prefixes: default_wire_backend_event_prefixes(),
+            wire_frontend_event_prefixes: default_wire_frontend_event_prefixes(),
             rust_feature_selection: RustFeatureSelection::Default,
+            go_ui_post_funcs: default_go_ui_post_funcs(),
+            go_ui_render_returns: default_go_ui_render_returns(),
             ts_layer_order: Vec::new(),
             ts_tla_specs: Vec::new(),
             custom_rules: Vec::new(),

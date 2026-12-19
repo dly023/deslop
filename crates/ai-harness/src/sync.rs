@@ -7,7 +7,9 @@ use std::path::Path;
 use core_io::atomic_write;
 use serde_json::{Map, Value, json};
 
-use crate::catalog::{AGENTS, EVAL_RUBRIC_MD, PRINCIPLES_MD, SKILLS};
+use crate::catalog::{
+    AGENTS, EVAL_RUBRIC_MD, PRINCIPLES_MD, SKILLS, skill_disables_model_invocation,
+};
 
 /// Whether `sync_harnesses` writes missing/updated files or checks without touching disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,7 +118,7 @@ fn build_expected_files() -> BTreeMap<String, String> {
             format!("skills/{}/SKILL.md", skill.slug),
             skill.markdown.to_string(),
         );
-        if skill.disable_model_invocation {
+        if skill_disables_model_invocation(skill) {
             map.insert(
                 format!("skills/{}/agents/openai.yaml", skill.slug),
                 "policy:\n  allow_implicit_invocation: false\n".to_string(),
@@ -146,7 +148,7 @@ fn build_expected_files() -> BTreeMap<String, String> {
 fn find_stale_openai_yaml(out_root: &Path) -> Vec<String> {
     let mut stale = Vec::new();
     for skill in SKILLS {
-        if skill.disable_model_invocation {
+        if skill_disables_model_invocation(skill) {
             continue;
         }
         let rel = format!("skills/{}/agents/openai.yaml", skill.slug);

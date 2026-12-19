@@ -180,6 +180,7 @@ pub fn scan_core_filtered(
             root,
             &config.layer_order,
             &config.crate_order,
+            &config.isolated_layers,
         ));
     }
 

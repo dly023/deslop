@@ -290,8 +290,8 @@ USAGE
   deslop mcp [serve]
   deslop mcp print [--client claude|codex|cursor|antigravity|all]
   deslop mcp status [--json]
-  deslop mcp install --provider claude|codex|all [--scope user|project|local] [--dry-run] [--json]
-  deslop mcp uninstall --provider claude|codex|all [--scope user|project|local] [--dry-run] [--json]
+  deslop mcp install --provider claude|codex|cursor|antigravity|all [--scope user|project|local] [--dry-run] [--json]
+  deslop mcp uninstall --provider claude|codex|cursor|antigravity|all [--scope user|project|local] [--dry-run] [--json]
 
 WHAT THE SERVER EXPOSES
   Tools: deslop_doctor, deslop_check, deslop_gate, deslop_inspect, deslop_deps,

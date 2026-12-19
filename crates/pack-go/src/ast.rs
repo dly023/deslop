@@ -4,7 +4,7 @@ mod helpers;
 
 use std::collections::BTreeSet;
 
-use core_contract::types::Finding;
+use core_contract::types::{Finding, RepoConfig};
 use core_scanner::walker::ScannedFile;
 use tree_sitter::Node;
 
@@ -23,6 +23,7 @@ pub(crate) fn scan_go_ast(
     file: &ScannedFile,
     raw: &str,
     raw_lines: &[&str],
+    config: &RepoConfig,
 ) -> Option<Vec<Finding>> {
     let tree = parse_go_tree(raw)?;
     let root = tree.root_node();
@@ -35,12 +36,13 @@ pub(crate) fn scan_go_ast(
         file,
         bytes: raw.as_bytes(),
         raw_lines,
+        config,
         pkg_kind: if is_main_pkg {
             PackageKind::Main
         } else {
             PackageKind::Library
         },
-        ui_reactive: is_reactive_ui_source(raw),
+        ui_reactive: is_reactive_ui_source(raw, &config.go_ui_post_funcs),
         goroutine_depth: 0,
         post_ui_depth: 0,
         fn_stack: vec![FnScopeState::default()],
@@ -106,6 +108,7 @@ struct GoAstVisitor<'src> {
     file: &'src ScannedFile,
     bytes: &'src [u8],
     raw_lines: &'src [&'src str],
+    config: &'src RepoConfig,
     pkg_kind: PackageKind,
     ui_reactive: bool,
     goroutine_depth: usize,
@@ -150,7 +153,8 @@ impl GoAstVisitor<'_> {
                 } else {
                     HandlerScope::Outside
                 };
-                let in_ui_render_fn = self.ui_reactive && is_ui_node_return_fn(node, self.bytes);
+                let in_ui_render_fn = self.ui_reactive
+                    && is_ui_node_return_fn(node, self.bytes, &self.config.go_ui_render_returns);
                 self.fn_stack.push(FnScopeState {
                     handler_scope,
                     in_ui_render_fn,
@@ -392,7 +396,7 @@ impl GoAstVisitor<'_> {
         self.track_pipe_call(func_text, field_name, call_line);
         self.track_ticker_call(node, func, func_text, field_name, call_line);
 
-        if is_post_ui_call(func_text, field_name) {
+        if is_post_ui_call(node, func_text, field_name, &self.config.go_ui_post_funcs) {
             self.post_ui_depth += 1;
             self.visit_children(node);
             self.post_ui_depth = self.post_ui_depth.saturating_sub(1);

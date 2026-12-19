@@ -5,9 +5,55 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use core_contract::types::Lang;
+use core_contract::types::{Lang, RepoConfig};
 
-use crate::walker::{ScannedFile, read_file_text};
+use crate::walker::{ScannedFile, discover_files, read_file_text};
+
+const SKIP_ROOT_SEGMENTS: &[&str] = &[
+    "archive",
+    "target",
+    "node_modules",
+    "vendor",
+    "third_party",
+    "build",
+    "dist",
+];
+
+/// Single-walk workspace snapshot combining discovered files and derived language project roots.
+#[derive(Debug, Clone)]
+pub struct WorkspaceSnapshot {
+    files: Vec<ScannedFile>,
+    roots: WorkspaceRoots,
+}
+
+impl WorkspaceSnapshot {
+    /// Walks `root` once honoring `config.exclude_dirs`, `.gitignore`, and symlink safety.
+    #[must_use]
+    pub fn discover(root: &Path, config: &RepoConfig) -> Self {
+        let files = discover_files(root, config);
+        let roots = WorkspaceRoots::from_files(root, &files);
+        Self { files, roots }
+    }
+
+    /// Builds a snapshot from an already-discovered file list without re-walking disk.
+    #[must_use]
+    pub fn from_discovered_files(root: &Path, files: Vec<ScannedFile>) -> Self {
+        let roots = WorkspaceRoots::from_files(root, &files);
+        Self { files, roots }
+    }
+
+    /// All discovered workspace files sorted by relative POSIX path.
+    #[must_use]
+    pub fn files(&self) -> &[ScannedFile] {
+        &self.files
+    }
+
+    /// Language project roots derived zero-I/O from `files()`.
+    #[must_use]
+    pub fn roots(&self) -> &WorkspaceRoots {
+        &self.roots
+    }
+}
 
 /// Discovered project roots per language, represented as sorted workspace-relative
 /// POSIX directory prefixes (`""` for the repository root, `"apps/web"` for `<root>/apps/web`).
@@ -50,26 +96,33 @@ impl WorkspaceRoots {
             if !file.is_manifest {
                 continue;
             }
+            let prefix = dir_prefix(&file.rel_path);
+            if !is_discoverable_root_prefix(prefix) {
+                continue;
+            }
             match file.lang {
                 Lang::Rust if file_name_of(&file.rel_path) == "Cargo.toml" => {
-                    let prefix = dir_prefix(&file.rel_path);
                     if read_file_text(file).is_some_and(|raw| raw.contains("[workspace]")) {
                         rust_workspaces.insert(prefix.to_string());
                     }
                     rust_all.insert(prefix.to_string());
                 }
                 Lang::Go if file_name_of(&file.rel_path) == "go.mod" => {
-                    go_all.insert(dir_prefix(&file.rel_path).to_string());
+                    go_all.insert(prefix.to_string());
                 }
                 Lang::TypeScript => {
-                    let prefix = dir_prefix(&file.rel_path);
-                    if file_name_of(&file.rel_path) == "package.json"
-                        && (read_file_text(file).is_some_and(|raw| raw.contains("\"workspaces\""))
+                    let fname = file_name_of(&file.rel_path);
+                    if (fname == "package.json" || fname == "tsconfig.json")
+                        && ((fname == "package.json"
+                            && read_file_text(file)
+                                .is_some_and(|raw| raw.contains("\"workspaces\"")))
                             || root.join(prefix).join("pnpm-workspace.yaml").is_file())
                     {
                         ts_workspaces.insert(prefix.to_string());
                     }
-                    ts_all.insert(prefix.to_string());
+                    if fname == "package.json" || fname == "tsconfig.json" {
+                        ts_all.insert(prefix.to_string());
+                    }
                 }
                 _ => {}
             }
@@ -172,12 +225,7 @@ fn collect_roots_recursive(
         }
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
-        if name_str.starts_with('.')
-            || matches!(
-                name_str.as_ref(),
-                "archive" | "target" | "node_modules" | "vendor" | "third_party" | "build" | "dist"
-            )
-        {
+        if name_str.starts_with('.') || SKIP_ROOT_SEGMENTS.contains(&name_str.as_ref()) {
             continue;
         }
         let next_prefix = if prefix.is_empty() {
@@ -212,6 +260,20 @@ fn filter_covered_children(all: BTreeSet<String>, workspaces: &BTreeSet<String>)
             })
         })
         .collect()
+}
+
+fn is_discoverable_root_prefix(prefix: &str) -> bool {
+    if prefix.is_empty() {
+        return true;
+    }
+    let mut depth = 0usize;
+    for seg in prefix.split('/') {
+        depth += 1;
+        if depth > 3 || seg.starts_with('.') || SKIP_ROOT_SEGMENTS.contains(&seg) {
+            return false;
+        }
+    }
+    true
 }
 
 fn dir_prefix(rel_path: &str) -> &str {
@@ -315,6 +377,37 @@ mod tests {
         assert_eq!(roots.go_roots(), &["", "tools"]);
         assert_eq!(roots.ts_roots(), &["web"]);
 
+        let snap = WorkspaceSnapshot::discover(&dir, &RepoConfig::default());
+        assert_eq!(snap.roots(), &roots);
+        assert!(!snap.files().is_empty());
+
+        let excluded = RepoConfig {
+            exclude_dirs: vec!["tools".to_string()],
+            ..RepoConfig::default()
+        };
+        let snap_ex = WorkspaceSnapshot::discover(&dir, &excluded);
+        assert_eq!(snap_ex.roots().go_roots(), &[""]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn from_files_matches_depth_and_hidden_root_filters() {
+        let id = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("deslop-wsroots-d-{}-{id}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("a/b/c/d")).unwrap();
+        fs::create_dir_all(dir.join(".hidden")).unwrap();
+        fs::write(dir.join("a/b/c/d/package.json"), "{}\n").unwrap();
+        fs::write(dir.join(".hidden/package.json"), "{}\n").unwrap();
+        fs::create_dir_all(dir.join("ok")).unwrap();
+        fs::write(dir.join("ok/package.json"), "{}\n").unwrap();
+
+        let disk = WorkspaceRoots::discover_on_disk(&dir);
+        let snap = WorkspaceSnapshot::discover(&dir, &RepoConfig::default());
+        assert_eq!(disk.ts_roots(), &["ok"]);
+        assert_eq!(snap.roots(), &disk);
         let _ = fs::remove_dir_all(&dir);
     }
 

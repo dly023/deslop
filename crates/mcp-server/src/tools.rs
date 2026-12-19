@@ -11,11 +11,12 @@ use core_receipt::diff::{diff_receipts, diff_to_json};
 use core_receipt::render::{
     render_check, render_diff_human, render_gate_human, render_receipt_human,
 };
-use core_runner::pack::{LanguagePack, ProbeLevel, doctor_checks_to_json, render_doctor_human};
+use core_runner::pack::{
+    LanguagePack, PackageContextMode, PackageContextRequest, ProbeLevel, doctor_checks_to_json,
+    render_doctor_human,
+};
 use core_runner::runner::{CheckOptions, GateOptions, ScanScope, run_check, run_doctor, run_gate};
 use core_runner::selftest::{SelftestKeepMode, run_selftest};
-use pack_rust::crate_context::{build_crate_context, inspect_crate_surface, write_crate_context};
-use pack_rust::deps::analyze_cargo_lock;
 use serde_json::{Map, Value, json};
 
 const DEFAULT_MAX_FINDINGS: usize = 50;
@@ -55,11 +56,11 @@ pub fn execute_tool(
             is_error: true,
             structured: None,
         },
-        "deslop_deps" => run_deps_tool(&root),
+        "deslop_deps" => run_deps_tool(&root, packs),
         "deslop_ai_sync" => run_ai_sync_tool(&root, args),
         "deslop_review_copy" => run_review_copy_tool(packs, cli_helps),
         "deslop_selftest" => run_selftest_tool(args, packs),
-        "deslop_crate_context" => run_crate_context_tool(&root, args),
+        "deslop_crate_context" => run_crate_context_tool(&root, args, packs),
         other => ToolCallResult {
             text: format!("Unknown MCP tool '{other}'. Call `tools/list` to inspect valid tools."),
             is_error: true,
@@ -294,17 +295,23 @@ fn run_inspect_tool(root: &Path, args: Option<&Map<String, Value>>) -> ToolCallR
     }
 }
 
-fn run_deps_tool(root: &Path) -> ToolCallResult {
-    match analyze_cargo_lock(root) {
-        Ok(rep) => {
-            let val = rep.into_json_value();
-            ToolCallResult {
-                text: format!("{val:#}\n"),
-                is_error: false,
-                structured: Some(val),
-            }
-        }
-        Err(err) => err_result(err),
+fn run_deps_tool(root: &Path, packs: &[&dyn LanguagePack]) -> ToolCallResult {
+    let outcome = packs
+        .iter()
+        .filter(|p| p.detect(root))
+        .find_map(|p| p.analyze_dependencies(root))
+        .or_else(|| packs.iter().find_map(|p| p.analyze_dependencies(root)));
+    match outcome {
+        Some(Ok(out)) => ToolCallResult {
+            text: out.text,
+            is_error: false,
+            structured: Some(out.structured),
+        },
+        Some(Err(err)) => err_result(err),
+        None => err_result(
+            "No active language pack supports dependency lockfile analysis for this server configuration."
+                .to_string(),
+        ),
     }
 }
 
@@ -373,33 +380,39 @@ fn run_selftest_tool(
     }
 }
 
-fn run_crate_context_tool(root: &Path, args: Option<&Map<String, Value>>) -> ToolCallResult {
-    if let Some(crate_name) = str_arg(args, "crate_name") {
-        return match inspect_crate_surface(root, crate_name) {
-            Ok(api) => ToolCallResult {
-                text: api.render_markdown(),
-                is_error: false,
-                structured: Some(api.to_json_value()),
-            },
-            Err(err) => err_result(err),
-        };
-    }
-
-    let res = if bool_arg(args, "write") {
-        write_crate_context(root).map(|(rep, p)| (rep, Some(p)))
-    } else {
-        build_crate_context(root).map(|rep| (rep, None))
+fn run_crate_context_tool(
+    root: &Path,
+    args: Option<&Map<String, Value>>,
+    packs: &[&dyn LanguagePack],
+) -> ToolCallResult {
+    let req = PackageContextRequest {
+        package_name: str_arg(args, "crate_name"),
+        mode: if bool_arg(args, "write") {
+            PackageContextMode::WriteArtifact
+        } else {
+            PackageContextMode::ReadOnly
+        },
     };
-    match res {
-        Ok((rep, written_path)) => {
-            let structured = rep.to_json_value(written_path.as_deref());
-            ToolCallResult {
-                text: rep.markdown,
-                is_error: false,
-                structured: Some(structured),
-            }
-        }
-        Err(err) => err_result(err),
+    let outcome = packs
+        .iter()
+        .filter(|p| p.detect(root))
+        .find_map(|p| p.inspect_package_context(root, req))
+        .or_else(|| {
+            packs
+                .iter()
+                .find_map(|p| p.inspect_package_context(root, req))
+        });
+    match outcome {
+        Some(Ok(out)) => ToolCallResult {
+            text: out.text,
+            is_error: false,
+            structured: Some(out.structured),
+        },
+        Some(Err(err)) => err_result(err),
+        None => err_result(
+            "No active language pack supports package/crate context inspection for this server configuration."
+                .to_string(),
+        ),
     }
 }
 

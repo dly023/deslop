@@ -4,12 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use core_contract::types::{Layer, Status, StepResult};
+use core_contract::types::{DEFAULT_GATE_TIMEOUT_MS, Layer, Status, StepResult};
 use core_io::{CommandOutput, probe_tool, run_command_bounded_env};
 use core_ratchet::ratchet::{evaluate_ratchet, parse_baseline_json};
+use core_scanner::workspace_roots::WorkspaceSnapshot;
 
 /// Standard timeout applied to individual build/lint/test gate steps (3 minutes).
-pub const GATE_STEP_TIMEOUT_MS: u64 = 180_000;
+pub const GATE_STEP_TIMEOUT_MS: u64 = DEFAULT_GATE_TIMEOUT_MS;
 
 /// Returns `true` when `skip_steps` matches either the bare step name or the monorepo-qualified name.
 #[must_use]
@@ -39,7 +40,39 @@ pub fn run_bounded_step(
     ok_summary: &str,
     fail_summary: &str,
 ) -> StepResult {
-    run_bounded_step_env(name, program, args, &[], root, ok_summary, fail_summary)
+    run_bounded_step_env_timed(
+        name,
+        program,
+        args,
+        &[],
+        root,
+        GATE_STEP_TIMEOUT_MS,
+        ok_summary,
+        fail_summary,
+    )
+}
+
+/// Executes `program` cleanly with an explicit `timeout_ms` and builds a `Layer::BuildD1` `StepResult`.
+#[must_use]
+pub fn run_bounded_step_timed(
+    name: &str,
+    program: &str,
+    args: &[&str],
+    root: &Path,
+    timeout_ms: u64,
+    ok_summary: &str,
+    fail_summary: &str,
+) -> StepResult {
+    run_bounded_step_env_timed(
+        name,
+        program,
+        args,
+        &[],
+        root,
+        timeout_ms,
+        ok_summary,
+        fail_summary,
+    )
 }
 
 /// Executes `program` with custom `envs` and builds a `Layer::BuildD1` `StepResult`.
@@ -53,15 +86,36 @@ pub fn run_bounded_step_env(
     ok_summary: &str,
     fail_summary: &str,
 ) -> StepResult {
-    let outcome = run_command_bounded_env(program, args, envs, root, GATE_STEP_TIMEOUT_MS);
-    step_from_command_output(
+    run_bounded_step_env_timed(
         name,
         program,
+        args,
+        envs,
+        root,
         GATE_STEP_TIMEOUT_MS,
-        outcome,
         ok_summary,
         fail_summary,
     )
+}
+
+/// Executes `program` with custom `envs` and an explicit `timeout_ms`, building a `Layer::BuildD1` `StepResult`.
+#[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Explicit step metadata, environment overrides, and timeout avoid bundling transient call arguments"
+)]
+pub fn run_bounded_step_env_timed(
+    name: &str,
+    program: &str,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    root: &Path,
+    timeout_ms: u64,
+    ok_summary: &str,
+    fail_summary: &str,
+) -> StepResult {
+    let outcome = run_command_bounded_env(program, args, envs, root, timeout_ms);
+    step_from_command_output(name, program, timeout_ms, outcome, ok_summary, fail_summary)
 }
 
 /// Converts bounded command execution output into a uniform `Layer::BuildD1` `StepResult`.
@@ -145,9 +199,24 @@ pub fn repo_has_gha_workflows(root: &Path) -> bool {
     })
 }
 
+/// Returns `true` when `snapshot` contains at least one `.github/workflows/*.yml|yaml` file.
+#[must_use]
+pub fn snapshot_has_gha_workflows(snapshot: &WorkspaceSnapshot) -> bool {
+    snapshot.files().iter().any(|file| {
+        file.rel_path.starts_with(".github/workflows/")
+            && (file.rel_path.ends_with(".yml") || file.rel_path.ends_with(".yaml"))
+    })
+}
+
 /// Runs `zizmor --offline .github/workflows` when installed, or emits a `Degraded` step with install hint.
 #[must_use]
 pub fn run_gha_zizmor_step(root: &Path) -> StepResult {
+    run_gha_zizmor_step_timed(root, GATE_STEP_TIMEOUT_MS)
+}
+
+/// Runs `zizmor --offline .github/workflows` with an explicit `timeout_ms`.
+#[must_use]
+pub fn run_gha_zizmor_step_timed(root: &Path, timeout_ms: u64) -> StepResult {
     if probe_tool("zizmor", "--version", root).is_none() {
         return StepResult {
             name: "gha_zizmor".to_string(),
@@ -161,11 +230,12 @@ pub fn run_gha_zizmor_step(root: &Path) -> StepResult {
             test_counts: None,
         };
     }
-    run_bounded_step(
+    run_bounded_step_timed(
         "gha_zizmor",
         "zizmor",
         &["--offline", ".github/workflows"],
         root,
+        timeout_ms,
         "`zizmor --offline .github/workflows` passed cleanly",
         "zizmor detected GitHub Actions workflow security findings.",
     )

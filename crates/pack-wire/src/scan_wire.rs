@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use core_contract::types::{FileScope, Finding, Lang, Layer, RepoConfig, Severity};
 use core_scanner::walker::{ScannedFile, read_file_text};
+use core_scanner::workspace_roots::path_glob_matches;
 use rayon::prelude::*;
 
 use crate::rules_catalog::WIRE_RULES;
@@ -36,25 +37,6 @@ const DOM_EVENTS: &[&str] = &[
     "abort",
     "domcontentloaded",
     "DOMContentLoaded",
-];
-
-const BACKEND_TOPIC_PREFIXES: &[&str] = &[
-    "emit_event(\"",
-    "emit(\"",
-    "publish_event(\"",
-    "event: \"",
-    "\"event\": \"",
-    "EmitEvent(\"",
-    "Emit(\"",
-];
-
-const FRONTEND_SUB_PREFIXES: &[&str] = &[
-    "addEventListener(\"",
-    "addEventListener('",
-    "onEvent(\"",
-    "onEvent('",
-    "subscribe(\"",
-    "subscribe('",
 ];
 
 #[derive(Default)]
@@ -158,7 +140,7 @@ fn scan_rust_wire_file(
     out: &mut FileWireScan<'_>,
 ) {
     let check_dtos = !config.wire_dto_types.is_empty();
-    let check_scrapes = !is_codec_file(&file.rel_path);
+    let check_scrapes = !is_codec_file(&file.rel_path, &config.wire_codec_globs);
     let check_topics = parity == EventParityMode::Enabled;
     if !check_dtos && !check_scrapes && !check_topics {
         return;
@@ -175,7 +157,7 @@ fn scan_rust_wire_file(
         let trimmed = line.trim();
         let is_comment = trimmed.starts_with("//");
         if check_topics {
-            for p in BACKEND_TOPIC_PREFIXES {
+            for p in &config.wire_backend_event_prefixes {
                 if let Some(topic) = extract_string_after(line, p) {
                     out.emitted_topics.insert(topic);
                 }
@@ -267,7 +249,7 @@ fn scan_go_wire_file(
 
     for (idx, line) in raw.lines().enumerate() {
         if check_topics {
-            for p in BACKEND_TOPIC_PREFIXES {
+            for p in &config.wire_backend_event_prefixes {
                 if let Some(topic) = extract_string_after(line, p) {
                     out.emitted_topics.insert(topic);
                 }
@@ -275,16 +257,26 @@ fn scan_go_wire_file(
         }
         if check_raw_api {
             let trimmed = line.trim();
-            if trimmed.starts_with("//") || !trimmed.contains("/api/") {
+            if trimmed.starts_with("//") {
                 continue;
             }
+            let Some(matched_prefix) = config
+                .wire_api_prefixes
+                .iter()
+                .find(|p| trimmed.contains(p.as_str()))
+            else {
+                continue;
+            };
             let has_http_call = trimmed.contains("http.NewRequest")
                 || trimmed.contains("http.Get(")
                 || trimmed.contains("http.Post(")
                 || trimmed.contains("http.Head(");
             if has_http_call {
-                out.findings
-                    .push(wire_finding("WIRE_RAW_RPC_CALL", file, idx + 1, trimmed));
+                let mut f = wire_finding("WIRE_RAW_RPC_CALL", file, idx + 1, trimmed);
+                f.what = format!(
+                    "Backend/client Go code issues a raw HTTP call matching '{matched_prefix}...' outside `wire_client_dirs`."
+                );
+                out.findings.push(f);
             }
         }
     }
@@ -310,15 +302,20 @@ fn scan_ts_wire_file<'a>(
             continue;
         }
         if check_fetch
-            && (trimmed.contains("fetch(\"/api/")
-                || trimmed.contains("fetch('/api/")
-                || trimmed.contains("fetch(`/api/"))
+            && let Some(matched_prefix) = config.wire_api_prefixes.iter().find(|prefix| {
+                trimmed.contains(&format!("fetch(\"{prefix}"))
+                    || trimmed.contains(&format!("fetch('{prefix}"))
+                    || trimmed.contains(&format!("fetch(`{prefix}"))
+            })
         {
-            out.findings
-                .push(wire_finding("WIRE_RAW_RPC_CALL", file, idx + 1, trimmed));
+            let mut f = wire_finding("WIRE_RAW_RPC_CALL", file, idx + 1, trimmed);
+            f.what = format!(
+                "Frontend code calls `fetch(\"{matched_prefix}...\")` outside the configured typed transport client directory."
+            );
+            out.findings.push(f);
         }
         if check_subs {
-            for p in FRONTEND_SUB_PREFIXES {
+            for p in &config.wire_frontend_event_prefixes {
                 if let Some(topic) = extract_string_after(trimmed, p) {
                     out.frontend_subs
                         .push((file, idx + 1, topic, trimmed.to_string()));
@@ -348,12 +345,8 @@ fn in_allowed_dir(rel: &str, allowed: &[String]) -> bool {
     })
 }
 
-fn is_codec_file(rel: &str) -> bool {
-    rel.ends_with("json.rs")
-        || rel.ends_with("builder.rs")
-        || rel.ends_with("waiver.rs")
-        || rel.ends_with("ratchet.rs")
-        || rel.ends_with("timings.rs")
+fn is_codec_file(rel: &str, codec_globs: &[String]) -> bool {
+    codec_globs.iter().any(|glob| path_glob_matches(glob, rel))
 }
 
 fn wire_finding(rule_id: &str, file: &ScannedFile, line: usize, snippet: &str) -> Finding {

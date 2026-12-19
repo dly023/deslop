@@ -7,12 +7,13 @@ use core_contract::types::{Finding, Lang, Layer, Severity};
 
 use crate::dsm::{WorkspaceGraph, load_workspace_graph};
 
-/// Checks `crates/*/Cargo.toml` against `layer_order`, explicit `crate_order`, and workspace cycles.
+/// Checks `crates/*/Cargo.toml` against `layer_order`, `isolated_layers`, explicit `crate_order`, and workspace cycles.
 #[must_use]
 pub fn check_workspace_dag(
     root: &Path,
     layer_order: &[String],
     crate_order: &[String],
+    isolated_layers: &[String],
 ) -> Vec<Finding> {
     let crates = load_workspace_graph(root);
     if crates.is_empty() {
@@ -21,7 +22,7 @@ pub fn check_workspace_dag(
 
     let mut findings = Vec::new();
     if !layer_order.is_empty() {
-        check_layer_ordering(&crates, layer_order, &mut findings);
+        check_layer_ordering(&crates, layer_order, isolated_layers, &mut findings);
     }
     if !crate_order.is_empty() {
         check_crate_ordering(&crates, crate_order, &mut findings);
@@ -33,18 +34,24 @@ pub fn check_workspace_dag(
 fn check_layer_ordering(
     crates: &WorkspaceGraph,
     layer_order: &[String],
+    isolated_layers: &[String],
     findings: &mut Vec<Finding>,
 ) {
     let rank_of = |name: &str| -> Option<usize> {
         let prefix = name.split('-').next()?;
         layer_order.iter().position(|layer| layer == prefix)
     };
+    let lowest_layer = layer_order.first().map_or("lower", String::as_str);
 
     for (crate_name, meta) in crates {
         let Some(src_rank) = rank_of(crate_name) else {
             continue;
         };
         let src_prefix = crate_name.split('-').next().unwrap_or("");
+        let lower_hint = layer_order
+            .get(..src_rank)
+            .and_then(|s| s.last())
+            .map_or(lowest_layer, String::as_str);
         for (dep_name, line) in &meta.deps {
             if !crates.contains_key(dep_name) {
                 continue;
@@ -66,14 +73,14 @@ fn check_layer_ordering(
                     ),
                     why: "Upward dependencies invert the architecture, pull heavy dependencies into core modules, and cause rebuild cascades or dependency cycles.".to_string(),
                     fix: format!(
-                        "Remove '{dep_name}' from '{}' and move shared types or traits down into a 'core-*' crate.",
+                        "Remove '{dep_name}' from '{}' and move shared types or traits down into a '{lowest_layer}-*' crate.",
                         meta.rel_manifest
                     ),
                     snippet: dep_name.clone(),
                 });
-            } else if src_prefix == "pack"
-                && dep_name.starts_with("pack-")
+            } else if dep_rank == src_rank
                 && dep_name != crate_name
+                && isolated_layers.iter().any(|layer| layer == src_prefix)
             {
                 findings.push(Finding {
                     rule_id: "CORE_BOUNDARY_DAG".to_string(),
@@ -83,11 +90,13 @@ fn check_layer_ordering(
                     file: meta.rel_manifest.clone(),
                     line: *line,
                     what: format!(
-                        "Language pack '{crate_name}' depends directly on sibling pack '{dep_name}'."
+                        "Isolated-layer crate '{crate_name}' depends directly on sibling '{src_prefix}' crate '{dep_name}'."
                     ),
-                    why: "Language packs must stay isolated from each other so Rust, Go, and TypeScript support remain modular and independently testable.".to_string(),
+                    why: format!(
+                        "Crates in isolated layer '{src_prefix}-*' must stay decoupled from peers so modules remain independent and individually testable."
+                    ),
                     fix: format!(
-                        "Remove sibling pack dependency '{dep_name}' from '{}' and share cross-pack contracts via `core-*` instead.",
+                        "Remove sibling dependency '{dep_name}' from '{}' and share cross-module contracts via '{lower_hint}-*' instead.",
                         meta.rel_manifest
                     ),
                     snippet: dep_name.clone(),
@@ -257,7 +266,8 @@ mod tests {
         .unwrap();
 
         let order = vec!["core".into(), "pack".into(), "cli".into()];
-        let findings = check_workspace_dag(&dir, &order, &[]);
+        let isolated = vec!["pack".into()];
+        let findings = check_workspace_dag(&dir, &order, &[], &isolated);
         let _ = fs::remove_dir_all(&dir);
 
         assert_eq!(findings.len(), 2);
@@ -266,7 +276,46 @@ mod tests {
                 .iter()
                 .any(|f| f.what.contains("core-a") && f.what.contains("pack-rust"))
         );
-        assert!(findings.iter().any(|f| f.what.contains("sibling pack")));
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.what.contains("sibling 'pack' crate"))
+        );
+    }
+
+    #[test]
+    fn custom_isolated_layers_control_peer_isolation_and_hints() {
+        let dir = std::env::temp_dir().join(format!("deslop-dag-iso-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("crates/domain-model")).unwrap();
+        fs::create_dir_all(dir.join("crates/adapter-http")).unwrap();
+        fs::create_dir_all(dir.join("crates/adapter-db")).unwrap();
+        fs::write(
+            dir.join("crates/domain-model/Cargo.toml"),
+            "[package]\nname = \"domain-model\"\n[dependencies]\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("crates/adapter-http/Cargo.toml"),
+            "[package]\nname = \"adapter-http\"\n[dependencies]\nadapter-db.workspace = true\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("crates/adapter-db/Cargo.toml"),
+            "[package]\nname = \"adapter-db\"\n[dependencies]\n",
+        )
+        .unwrap();
+
+        let layers = vec!["domain".into(), "adapter".into()];
+        let isolated = vec!["adapter".into()];
+        let flagged = check_workspace_dag(&dir, &layers, &[], &isolated);
+        assert_eq!(flagged.len(), 1);
+        assert!(flagged[0].what.contains("sibling 'adapter' crate"));
+        assert!(flagged[0].fix.contains("domain-*"));
+
+        let allowed = check_workspace_dag(&dir, &layers, &[], &[]);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(allowed.is_empty(), "expected no findings, got: {allowed:?}");
     }
 
     #[test]
@@ -294,7 +343,7 @@ mod tests {
         .unwrap();
 
         let crate_order = vec!["core-a".into(), "core-b".into()];
-        let findings = check_workspace_dag(&dir, &[], &crate_order);
+        let findings = check_workspace_dag(&dir, &[], &crate_order, &[]);
         assert!(
             findings
                 .iter()
@@ -311,7 +360,7 @@ mod tests {
         );
 
         let clean_order = vec!["core-b".into(), "core-a".into(), "core-c".into()];
-        let clean = check_workspace_dag(&dir, &[], &clean_order);
+        let clean = check_workspace_dag(&dir, &[], &clean_order, &[]);
         let _ = fs::remove_dir_all(&dir);
         assert!(clean.is_empty(), "expected clean DAG, got: {clean:?}");
     }
@@ -345,8 +394,12 @@ mod tests {
         .unwrap();
 
         let order = vec!["core-contract".into(), "pack-rust".into(), "cli-app".into()];
-        let findings =
-            check_workspace_dag(&dir, &["core".into(), "pack".into(), "cli".into()], &order);
+        let findings = check_workspace_dag(
+            &dir,
+            &["core".into(), "pack".into(), "cli".into()],
+            &order,
+            &["pack".into()],
+        );
         let _ = fs::remove_dir_all(&dir);
 
         assert!(
@@ -388,7 +441,7 @@ mod tests {
         .unwrap();
 
         let layers = vec!["core".into(), "pack".into(), "cli".into()];
-        let clean = check_workspace_dag(&dir, &layers, &[]);
+        let clean = check_workspace_dag(&dir, &layers, &[], &["pack".into()]);
         assert!(clean.is_empty(), "expected clean DAG, got: {clean:?}");
 
         fs::write(
@@ -396,7 +449,7 @@ mod tests {
             "[package]\nname = \"core-a\"\n[dependencies]\ncli-a.workspace = true\n",
         )
         .unwrap();
-        let cyclic = check_workspace_dag(&dir, &[], &[]);
+        let cyclic = check_workspace_dag(&dir, &[], &[], &[]);
         let _ = fs::remove_dir_all(&dir);
 
         assert_eq!(cyclic.len(), 1);

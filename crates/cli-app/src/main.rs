@@ -12,6 +12,7 @@ mod cmd_rust;
 mod commands;
 mod help;
 mod io_out;
+mod mcp_json;
 
 use std::process::ExitCode;
 

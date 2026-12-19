@@ -1,7 +1,6 @@
 //! Top-level workflows for `check`, `gate`, `doctor`, and `init`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::Path;
 use std::time::Instant;
 
@@ -15,13 +14,15 @@ use core_io::atomic_write;
 use core_ratchet::waiver::{apply_waivers, load_project_waivers};
 use core_receipt::builder::{GitDirtyState, ReceiptInput, build_receipt, receipt_to_json};
 use core_scanner::rules::scan_core_filtered;
-use core_scanner::walker::{ScannedFile, discover_files, git_changed_files, git_head_and_dirty};
+use core_scanner::walker::{ScannedFile, git_changed_files, git_head_and_dirty};
+use core_scanner::workspace_roots::WorkspaceSnapshot;
 
-use crate::pack::{
-    DoctorCheck, FailFastMode, GateContext, InitAction, InitExecutable, LanguagePack, ProbeLevel,
-    ScanContext,
+use crate::doctor_init::select_packs_in_snapshot;
+pub use crate::doctor_init::{ApplyMode, run_doctor, run_init};
+use crate::pack::{FailFastMode, GateContext, LanguagePack, ScanContext};
+use crate::step_exec::{
+    evaluate_optional_baseline, run_gha_zizmor_step_timed, snapshot_has_gha_workflows,
 };
-use crate::step_exec::{evaluate_optional_baseline, repo_has_gha_workflows, run_gha_zizmor_step};
 
 /// Scope filter controlling whether all workspace files or only uncommitted changes are scanned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,15 +31,6 @@ pub enum ScanScope {
     FullRepo,
     /// Scan only modified and untracked files from `git status --porcelain`.
     ChangedOnly,
-}
-
-/// Apply mode for `deslop init`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ApplyMode {
-    /// Preview actions without modifying files on disk.
-    DryRun,
-    /// Atomically write starter configs and hooks to disk.
-    Apply,
 }
 
 /// Options controlling `deslop check`.
@@ -130,20 +122,32 @@ pub fn run_check(
     opts: &CheckOptions,
     packs: &[&dyn LanguagePack],
 ) -> Result<CheckReport, String> {
-    let start = Instant::now();
     let config = load_repo_config(root)?;
-    let all_files = discover_files(root, &config);
+    let snapshot = WorkspaceSnapshot::discover(root, &config);
+    run_check_with_snapshot(root, &config, &snapshot, opts, packs)
+}
+
+fn run_check_with_snapshot(
+    root: &Path,
+    config: &RepoConfig,
+    snapshot: &WorkspaceSnapshot,
+    opts: &CheckOptions,
+    packs: &[&dyn LanguagePack],
+) -> Result<CheckReport, String> {
+    let start = Instant::now();
+    let all_files = snapshot.files().to_vec();
     let existing_files: BTreeSet<String> = all_files.iter().map(|f| f.rel_path.clone()).collect();
 
     let files_to_scan = select_files(root, opts.scope, all_files);
-    let enabled_packs = select_packs(root, &config, opts.lang_filter, packs);
+    let enabled_packs =
+        select_packs_in_snapshot(root, config, Some(snapshot), opts.lang_filter, packs);
 
-    let core_out = scan_core_filtered(root, &files_to_scan, &config, opts.lang_filter);
+    let core_out = scan_core_filtered(root, &files_to_scan, config, opts.lang_filter);
     let mut raw_findings = core_out.findings;
     let ctx = ScanContext {
         root,
         files: &files_to_scan,
-        config: &config,
+        config,
     };
 
     let disabled: BTreeSet<&str> = config.disabled_rules.iter().map(String::as_str).collect();
@@ -249,13 +253,15 @@ pub fn run_gate(
     packs: &[&dyn LanguagePack],
 ) -> Result<GateReport, String> {
     let config = load_repo_config(root)?;
+    let snapshot = WorkspaceSnapshot::discover(root, &config);
     let check_opts = CheckOptions {
         scope: ScanScope::FullRepo,
         lang_filter: opts.lang_filter,
         today_ymd: opts.today_ymd,
     };
-    let check = run_check(root, &check_opts, packs)?;
-    let enabled_packs = select_packs(root, &config, opts.lang_filter, packs);
+    let check = run_check_with_snapshot(root, &config, &snapshot, &check_opts, packs)?;
+    let enabled_packs =
+        select_packs_in_snapshot(root, &config, Some(&snapshot), opts.lang_filter, packs);
 
     let mut steps = Vec::new();
     let static_skipped = opts.skip_steps.iter().any(|s| s == "static_audit");
@@ -292,6 +298,7 @@ pub fn run_gate(
             skip_steps: &opts.skip_steps,
             fail_fast: opts.fail_fast,
             config: &config,
+            snapshot: Some(&snapshot),
         };
         for pack in &enabled_packs {
             if opts.fail_fast == FailFastMode::StopOnFailure && failed_already {
@@ -306,9 +313,9 @@ pub fn run_gate(
         if opts.phase == Phase::PrePr
             && !(opts.fail_fast == FailFastMode::StopOnFailure && failed_already)
             && !opts.skip_steps.iter().any(|s| s == "gha_zizmor")
-            && repo_has_gha_workflows(root)
+            && snapshot_has_gha_workflows(&snapshot)
         {
-            steps.push(run_gha_zizmor_step(root));
+            steps.push(run_gha_zizmor_step_timed(root, config.gate_timeout_ms));
         }
     }
 
@@ -322,7 +329,7 @@ pub fn run_gate(
     let mut toolchain_versions = BTreeMap::new();
     let mut lockfile_hashes = BTreeMap::new();
     for pack in &enabled_packs {
-        let (tools, locks) = pack.collect_provenance(root);
+        let (tools, locks) = pack.collect_provenance_in_snapshot(root, &snapshot);
         toolchain_versions.extend(tools);
         lockfile_hashes.extend(locks);
     }
@@ -357,87 +364,6 @@ pub fn run_gate(
     })
 }
 
-/// Runs environment and toolchain diagnostic probes concurrently via `std::thread::scope`.
-#[must_use]
-pub fn run_doctor(root: &Path, packs: &[&dyn LanguagePack]) -> Vec<DoctorCheck> {
-    let config = load_repo_config(root).unwrap_or_default();
-    let enabled = select_packs(root, &config, None, packs);
-    let mut all_checks = Vec::new();
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = enabled
-            .iter()
-            .map(|pack| scope.spawn(move || pack.doctor_probes(root)))
-            .collect();
-        for handle in handles {
-            if let Ok(list) = handle.join() {
-                all_checks.extend(list);
-            }
-        }
-    });
-    if repo_has_gha_workflows(root) {
-        all_checks.push(match core_io::probe_tool("zizmor", "--version", root) {
-            Some(ver) => DoctorCheck {
-                name: "zizmor".to_string(),
-                level: ProbeLevel::Healthy,
-                observation: ver,
-                action: String::new(),
-            },
-            None => DoctorCheck {
-                name: "zizmor".to_string(),
-                level: ProbeLevel::Degraded,
-                observation: "not installed".to_string(),
-                action: "Install `zizmor` (`brew install zizmor` or `cargo install zizmor --locked`) for PrePr workflow security audits.".to_string(),
-            },
-        });
-    }
-    all_checks
-}
-
-/// Plans or writes starter configuration files and git hooks across detected packs.
-///
-/// # Errors
-/// Returns an error if writing an initialized file or hook fails.
-pub fn run_init(
-    root: &Path,
-    mode: ApplyMode,
-    packs: &[&dyn LanguagePack],
-) -> Result<Vec<InitAction>, String> {
-    let config = load_repo_config(root)?;
-    let enabled = select_packs(root, &config, None, packs);
-    let mut actions = Vec::new();
-    for pack in enabled {
-        actions.extend(pack.init_actions(root));
-    }
-
-    if mode == ApplyMode::Apply {
-        for action in &actions {
-            if action.disposition == "keep" {
-                continue;
-            }
-            let target = root.join(&action.rel_path);
-            atomic_write(&target, action.content.as_bytes()).map_err(|err| {
-                format!(
-                    "Failed writing initialized file '{}': {err}.",
-                    target.display()
-                )
-            })?;
-            #[cfg(unix)]
-            if action.executable == InitExecutable::Script {
-                use std::os::unix::fs::PermissionsExt;
-                let perms = fs::Permissions::from_mode(0o755);
-                fs::set_permissions(&target, perms).map_err(|err| {
-                    format!(
-                        "Wrote '{}', but failed marking it executable: {err}.",
-                        target.display()
-                    )
-                })?;
-            }
-        }
-    }
-
-    Ok(actions)
-}
-
 fn select_files(root: &Path, scope: ScanScope, all: Vec<ScannedFile>) -> Vec<ScannedFile> {
     if scope == ScanScope::FullRepo {
         return all;
@@ -447,26 +373,5 @@ fn select_files(root: &Path, scope: ScanScope, all: Vec<ScannedFile>) -> Vec<Sca
     };
     all.into_iter()
         .filter(|f| changed.contains(&f.rel_path) || f.is_manifest)
-        .collect()
-}
-
-fn select_packs<'a>(
-    root: &Path,
-    config: &RepoConfig,
-    lang_filter: Option<Lang>,
-    packs: &[&'a dyn LanguagePack],
-) -> Vec<&'a dyn LanguagePack> {
-    packs
-        .iter()
-        .copied()
-        .filter(|pack| {
-            if let Some(target) = lang_filter {
-                return pack.lang() == target;
-            }
-            if !config.languages.is_empty() {
-                return config.languages.contains(&pack.lang());
-            }
-            pack.detect(root)
-        })
         .collect()
 }

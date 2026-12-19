@@ -1,6 +1,6 @@
 //! Static D0 scanner for the Go `.go` source rules.
 
-use core_contract::types::{CodeAssumptions, FileScope, Finding, Lang};
+use core_contract::types::{CodeAssumptions, FileScope, Finding, Lang, RepoConfig};
 use core_runner::pack::PackScan;
 use core_scanner::walker::{ScannedFile, read_file_text};
 use rayon::prelude::*;
@@ -11,7 +11,7 @@ use crate::strip::{GoStrippedLine, has_go_word, strip_go_file};
 
 /// Scans production `.go` files in one parallel pass returning findings and escape-hatch counts.
 #[must_use]
-pub fn scan_go_sources(files: &[ScannedFile]) -> PackScan {
+pub fn scan_go_sources(files: &[ScannedFile], config: &RepoConfig) -> PackScan {
     let go_files: Vec<&ScannedFile> = files
         .iter()
         .filter(|f| f.lang == Lang::Go && !f.is_manifest && f.scope == FileScope::Production)
@@ -20,13 +20,13 @@ pub fn scan_go_sources(files: &[ScannedFile]) -> PackScan {
     if go_files.len() >= 8 {
         return go_files
             .par_iter()
-            .map(|file| scan_single_go_file(file))
+            .map(|file| scan_single_go_file(file, config))
             .reduce(PackScan::default, merge_go_scans);
     }
 
     let mut out = PackScan::default();
     for file in go_files {
-        out = merge_go_scans(out, scan_single_go_file(file));
+        out = merge_go_scans(out, scan_single_go_file(file, config));
     }
     out
 }
@@ -46,7 +46,7 @@ fn merge_go_scans(mut acc: PackScan, item: PackScan) -> PackScan {
     acc
 }
 
-fn scan_single_go_file(file: &ScannedFile) -> PackScan {
+fn scan_single_go_file(file: &ScannedFile, config: &RepoConfig) -> PackScan {
     let Some(raw) = read_file_text(file) else {
         return PackScan::default();
     };
@@ -85,13 +85,18 @@ fn scan_single_go_file(file: &ScannedFile) -> PackScan {
         ..CodeAssumptions::default()
     };
     PackScan {
-        findings: scan_go_content(file, raw, &raw_lines),
+        findings: scan_go_content(file, raw, &raw_lines, config),
         assumptions,
     }
 }
 
-pub(crate) fn scan_go_content(file: &ScannedFile, raw: &str, raw_lines: &[&str]) -> Vec<Finding> {
-    if let Some(ast_findings) = scan_go_ast(file, raw, raw_lines) {
+pub(crate) fn scan_go_content(
+    file: &ScannedFile,
+    raw: &str,
+    raw_lines: &[&str],
+    config: &RepoConfig,
+) -> Vec<Finding> {
+    if let Some(ast_findings) = scan_go_ast(file, raw, raw_lines, config) {
         return ast_findings;
     }
     let stripped = strip_go_file(raw);
@@ -383,7 +388,7 @@ mod tests {
             FileScope::Production,
         );
         let raw_lines: Vec<&str> = broken.lines().collect();
-        let hits = scan_go_content(&file, broken, &raw_lines);
+        let hits = scan_go_content(&file, broken, &raw_lines, &RepoConfig::default());
         assert!(hits.iter().any(|f| f.rule_id == "GO_PROD_PANIC"));
     }
 }

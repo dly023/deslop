@@ -82,3 +82,54 @@ fn wire_catches_go_raw_api_calls_outside_ui_directory() {
     assert_eq!(hits[0].rule_id, "WIRE_RAW_RPC_CALL");
     assert_eq!(hits[0].file, "desktop/client_view.go");
 }
+
+#[test]
+fn wire_honors_custom_api_prefixes_and_codec_globs() {
+    let rpc_hits = scan_wire_fixture(&[
+        (
+            "deslop.toml",
+            "[wire]\nclient_dirs = [\"src/rpc\"]\napi_prefixes = [\"/rpc/\"]\ncodec_globs = [\"src/codec/**\"]\n",
+        ),
+        (
+            "src/view.ts",
+            "export const go = () => fetch(\"/rpc/orders\");\n",
+        ),
+        (
+            "src/rpc/api.ts",
+            "export const ok = () => fetch(\"/rpc/orders\");\n",
+        ),
+        (
+            "src/codec/decode.rs",
+            "fn f(v: &serde_json::Value) {\n    let _ = v.get(\"a\").and_then(|x| x.as_str());\n    let _ = v.get(\"b\").and_then(|x| x.as_str());\n    let _ = v.get(\"c\").and_then(|x| x.as_str());\n}\n",
+        ),
+        (
+            "src/app/parse.rs",
+            "fn f(v: &serde_json::Value) {\n    let _ = v.get(\"a\").and_then(|x| x.as_str());\n    let _ = v.get(\"b\").and_then(|x| x.as_str());\n    let _ = v.get(\"c\").and_then(|x| x.as_str());\n}\n",
+        ),
+    ])
+    .unwrap();
+    assert!(
+        rpc_hits.iter().any(|f| f.rule_id == "WIRE_RAW_RPC_CALL"
+            && f.file == "src/view.ts"
+            && f.what.contains("/rpc/")),
+        "expected custom /rpc/ hit, got: {rpc_hits:?}"
+    );
+    assert!(
+        !rpc_hits
+            .iter()
+            .any(|f| f.rule_id == "WIRE_RAW_RPC_CALL" && f.file == "src/rpc/api.ts"),
+        "unexpected allowed-dir hit: {rpc_hits:?}"
+    );
+    assert!(
+        !rpc_hits
+            .iter()
+            .any(|f| f.rule_id == "WIRE_STRINGLY_JSON_SCRAPE" && f.file == "src/codec/decode.rs"),
+        "codec glob should exempt src/codec/decode.rs: {rpc_hits:?}"
+    );
+    assert!(
+        rpc_hits
+            .iter()
+            .any(|f| f.rule_id == "WIRE_STRINGLY_JSON_SCRAPE" && f.file == "src/app/parse.rs"),
+        "expected scrape hit in src/app/parse.rs: {rpc_hits:?}"
+    );
+}

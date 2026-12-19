@@ -139,6 +139,7 @@ fn triggers_only_on_pre_pr_and_fails_loudly_on_missing_or_traversal_specs() {
         skip_steps: &skips,
         fail_fast: FailFastMode::RunAll,
         config: &cfg,
+        snapshot: None,
     };
     assert!(TypeScriptPack.run_build_steps(&empty_pre_pr).is_empty());
 
@@ -154,6 +155,7 @@ fn triggers_only_on_pre_pr_and_fails_loudly_on_missing_or_traversal_specs() {
         skip_steps: &skips,
         fail_fast: FailFastMode::RunAll,
         config: &cfg,
+        snapshot: None,
     };
     assert!(TypeScriptPack.run_build_steps(&post_build_ctx).is_empty());
 
@@ -163,6 +165,7 @@ fn triggers_only_on_pre_pr_and_fails_loudly_on_missing_or_traversal_specs() {
         skip_steps: &skips,
         fail_fast: FailFastMode::RunAll,
         config: &cfg,
+        snapshot: None,
     };
     let steps = TypeScriptPack.run_build_steps(&pre_pr_ctx);
     assert_eq!(steps.len(), 1);
@@ -183,6 +186,7 @@ fn triggers_only_on_pre_pr_and_fails_loudly_on_missing_or_traversal_specs() {
         skip_steps: &skips,
         fail_fast: FailFastMode::StopOnFailure,
         config: &bad_cfg,
+        snapshot: None,
     };
     let bad_steps = TypeScriptPack.run_build_steps(&bad_ctx);
     let miss = bad_steps.last().unwrap();
@@ -200,6 +204,7 @@ fn triggers_only_on_pre_pr_and_fails_loudly_on_missing_or_traversal_specs() {
         skip_steps: &skip_tla,
         fail_fast: FailFastMode::RunAll,
         config: &bad_cfg,
+        snapshot: None,
     };
     assert!(TypeScriptPack.run_build_steps(&skipped_ctx).is_empty());
 
@@ -255,6 +260,7 @@ fn mock_tla_binary_passes_fails_loudly_and_handles_monorepo_doctor_and_provenanc
         skip_steps: &skips,
         fail_fast: FailFastMode::RunAll,
         config: &cfg,
+        snapshot: None,
     };
     let ok_steps = TypeScriptPack.run_build_steps(&ctx);
     assert_eq!(ok_steps.len(), 2, "steps: {ok_steps:?}");
@@ -402,6 +408,7 @@ fn resolves_local_subpackage_bin_before_hoisted_root_bin() {
         skip_steps: &skips,
         fail_fast: FailFastMode::RunAll,
         config: &cfg,
+        snapshot: None,
     };
     let steps = TypeScriptPack.run_build_steps(&ctx);
     assert_eq!(steps.len(), 2);

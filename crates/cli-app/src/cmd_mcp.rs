@@ -9,6 +9,9 @@ use serde_json::json;
 use crate::args_mcp::{CliOutput, McpAction, McpClientFilter, McpDryRun, McpProvider, McpScope};
 use crate::help::all_help_pages;
 use crate::io_out::{write_err, write_out};
+use crate::mcp_json::{
+    JsonMcpClient, JsonMcpOp, MissingParentPolicy, inspect_json_mcp_status, mutate_json_mcp_config,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum McpMutateOp {
@@ -109,11 +112,25 @@ fn handle_mcp_status(output: CliOutput) -> i32 {
                 Err(err) => ("error", err),
             }
         };
-        text.push_str(&format!("  {cli:<8}: {state} ({detail})\n"));
+        text.push_str(&format!("  {cli:<12}: {state} ({detail})\n"));
         rows.push(json!({
             "provider": cli,
             "status": state,
             "detail": detail,
+        }));
+    }
+
+    for client in [JsonMcpClient::Cursor, JsonMcpClient::Antigravity] {
+        let name = client.name();
+        let outcome = inspect_json_mcp_status(client, McpScope::User, cwd);
+        text.push_str(&format!(
+            "  {name:<12}: {} ({})\n",
+            outcome.status, outcome.detail
+        ));
+        rows.push(json!({
+            "provider": name,
+            "status": outcome.status,
+            "detail": outcome.detail,
         }));
     }
 
@@ -138,7 +155,18 @@ fn handle_mcp_mutate(
     let targets: &[&str] = match provider {
         McpProvider::Claude => &["claude"],
         McpProvider::Codex => &["codex"],
-        McpProvider::All => &["claude", "codex"],
+        McpProvider::Cursor => &["cursor"],
+        McpProvider::Antigravity => &["antigravity"],
+        McpProvider::All => &["claude", "codex", "cursor", "antigravity"],
+    };
+    let missing_parent = if provider == McpProvider::All {
+        MissingParentPolicy::SkipWhenAbsent
+    } else {
+        MissingParentPolicy::Create
+    };
+    let json_op = match op {
+        McpMutateOp::Install => JsonMcpOp::Install,
+        McpMutateOp::Uninstall => JsonMcpOp::Uninstall,
     };
 
     let mut results = Vec::new();
@@ -146,6 +174,32 @@ fn handle_mcp_mutate(
     let mut text = String::new();
 
     for &cli in targets {
+        if let Some(json_client) = match cli {
+            "cursor" => Some(JsonMcpClient::Cursor),
+            "antigravity" => Some(JsonMcpClient::Antigravity),
+            _ => None,
+        } {
+            let outcome = mutate_json_mcp_config(
+                json_client,
+                scope,
+                json_op,
+                dry_run,
+                missing_parent,
+                &exe,
+                cwd,
+            );
+            if outcome.is_error {
+                any_error = true;
+            }
+            text.push_str(&format!("[{}] {cli}: {}\n", outcome.status, outcome.detail));
+            results.push(json!({
+                "provider": cli,
+                "status": outcome.status,
+                "command": outcome.target,
+                "detail": outcome.detail,
+            }));
+            continue;
+        }
         let cmd_args: Vec<String> = match (cli, op) {
             ("claude", McpMutateOp::Install) => vec![
                 "mcp".to_string(),

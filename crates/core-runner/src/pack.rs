@@ -1,5 +1,6 @@
 //! Trait interface implemented by every `pack-*` language or cross-wire pack.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -7,6 +8,7 @@ use core_contract::types::{
     CodeAssumptions, Finding, Lang, Phase, RepoConfig, RuleProbe, RuleSpec, Status, StepResult,
 };
 use core_scanner::walker::ScannedFile;
+use core_scanner::workspace_roots::WorkspaceSnapshot;
 use serde_json::{Value, json};
 
 /// Context passed into static D0 scanning hooks.
@@ -51,6 +53,45 @@ pub struct GateContext<'a> {
     pub fail_fast: FailFastMode,
     /// Loaded `deslop.toml` settings.
     pub config: &'a RepoConfig,
+    /// Optional pre-walked workspace snapshot shared across checks, gates, and provenance.
+    pub snapshot: Option<&'a WorkspaceSnapshot>,
+}
+
+/// Returns the shared gate snapshot when present, or walks `ctx.root` once as a fallback.
+#[must_use]
+pub fn resolve_gate_snapshot<'a>(ctx: &'a GateContext<'a>) -> Cow<'a, WorkspaceSnapshot> {
+    if let Some(snap) = ctx.snapshot {
+        Cow::Borrowed(snap)
+    } else {
+        Cow::Owned(WorkspaceSnapshot::discover(ctx.root, ctx.config))
+    }
+}
+
+/// Output returned by an optional language-pack workspace inspection capability.
+#[derive(Debug, Clone)]
+pub struct PackCapabilityOutput {
+    /// Human-readable Markdown or JSON rendering.
+    pub text: String,
+    /// Structured JSON payload for MCP `structuredContent` or `--json`.
+    pub structured: Value,
+}
+
+/// Whether package-context inspection writes `.deslop/` artifacts or runs read-only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageContextMode {
+    /// Inspect in memory without writing files.
+    ReadOnly,
+    /// Persist generated context artifact under `.deslop/`.
+    WriteArtifact,
+}
+
+/// Request parameters for `LanguagePack::inspect_package_context`.
+#[derive(Debug, Clone, Copy)]
+pub struct PackageContextRequest<'a> {
+    /// Specific package/crate name to inspect, or `None` for whole-workspace index.
+    pub package_name: Option<&'a str>,
+    /// Whether to write `.deslop/crate-context.md` when building the workspace index.
+    pub mode: PackageContextMode,
 }
 
 /// Severity classification of a `deslop doctor` diagnostic probe.
@@ -115,6 +156,11 @@ pub trait LanguagePack: Send + Sync {
     /// Returns true if `root` contains projects belonging to this pack.
     fn detect(&self, root: &Path) -> bool;
 
+    /// Snapshot-aware variant of `detect` avoiding redundant filesystem walks.
+    fn detect_in_snapshot(&self, root: &Path, _snapshot: &WorkspaceSnapshot) -> bool {
+        self.detect(root)
+    }
+
     /// Runs fast deterministic D0 static checks in one pass, returning findings and production escape-hatch counts together.
     fn scan_static(&self, ctx: &ScanContext<'_>) -> PackScan;
 
@@ -126,14 +172,46 @@ pub trait LanguagePack: Send + Sync {
         (BTreeMap::new(), BTreeMap::new())
     }
 
+    /// Snapshot-aware variant of `collect_provenance` avoiding redundant filesystem walks.
+    fn collect_provenance_in_snapshot(
+        &self,
+        root: &Path,
+        _snapshot: &WorkspaceSnapshot,
+    ) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+        self.collect_provenance(root)
+    }
+
     /// Executes D1 compiler, linter, test, and dependency steps.
     fn run_build_steps(&self, ctx: &GateContext<'_>) -> Vec<StepResult>;
 
     /// Probes installed tools and config conflicts for `deslop doctor`.
     fn doctor_probes(&self, root: &Path) -> Vec<DoctorCheck>;
 
+    /// Snapshot-aware variant of `doctor_probes` avoiding redundant filesystem walks.
+    fn doctor_probes_in_snapshot(
+        &self,
+        root: &Path,
+        _snapshot: &WorkspaceSnapshot,
+    ) -> Vec<DoctorCheck> {
+        self.doctor_probes(root)
+    }
+
     /// Proposes or writes starter configs and git hooks for `deslop init`.
     fn init_actions(&self, root: &Path) -> Vec<InitAction>;
+
+    /// Optional lockfile/dependency graph inspection capability exposed to MCP and CLI layers.
+    fn analyze_dependencies(&self, _root: &Path) -> Option<Result<PackCapabilityOutput, String>> {
+        None
+    }
+
+    /// Optional package/crate API surface and context index capability exposed to MCP and CLI layers.
+    fn inspect_package_context(
+        &self,
+        _root: &Path,
+        _req: PackageContextRequest<'_>,
+    ) -> Option<Result<PackCapabilityOutput, String>> {
+        None
+    }
 }
 
 /// Helper converting exit code / timeout output into a uniform `StepResult`.

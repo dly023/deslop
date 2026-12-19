@@ -6,15 +6,27 @@ use core_contract::types::{
     DefaultFeaturesMode, Lang, RepoConfig, RustFeatureSelection, TestCounts,
 };
 use core_io::run_command_bounded;
-use core_scanner::walker::{discover_files, read_file_text};
+use core_scanner::walker::{ScannedFile, discover_files, read_file_text};
 
 /// Returns `true` if any discovered Rust file contains a `#[kani::proof]` harness attribute.
 #[must_use]
 pub fn repo_has_kani_proofs(root: &Path) -> bool {
     let files = discover_files(root, &RepoConfig::default());
+    files_have_kani_proofs(&files, "")
+}
+
+/// Snapshot-aware check for `#[kani::proof]` harnesses inside `sub_prefix`.
+pub(super) fn files_have_kani_proofs(files: &[ScannedFile], sub_prefix: &str) -> bool {
+    let clean = sub_prefix.trim().trim_matches('/');
+    let prefix = if clean.is_empty() {
+        String::new()
+    } else {
+        format!("{clean}/")
+    };
     files.iter().any(|f| {
         f.lang == Lang::Rust
             && !f.is_manifest
+            && (prefix.is_empty() || f.rel_path.starts_with(&prefix))
             && read_file_text(f)
                 .is_some_and(|src| src.contains("#[kani::proof]") || src.contains("kani::proof)"))
     })

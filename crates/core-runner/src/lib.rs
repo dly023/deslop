@@ -1,5 +1,6 @@
 //! Orchestration engine dispatching check, gate, doctor, and init across language packs.
 
+mod doctor_init;
 pub mod pack;
 pub mod runner;
 pub mod selftest;
