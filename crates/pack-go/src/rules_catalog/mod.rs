@@ -1,11 +1,11 @@
-//! Canonical catalog of all 18 Go static D0 rules with self-explanatory descriptions.
+//! Canonical catalog of all 20 Go static D0 rules with self-explanatory descriptions.
 
 mod probes;
 pub use probes::GO_PROBES;
 
 use core_contract::types::{Finding, Lang, Layer, RuleSpec, Severity};
 
-/// All 18 Go D0 rules (17 source rules + 1 `.go-arch-lint.yml` boundary rule).
+/// All 20 Go D0 rules (19 source rules + 1 `.go-arch-lint.yml` boundary rule).
 pub const GO_RULES: &[RuleSpec] = &[
     RuleSpec {
         id: "GO_IGNORED_ERROR",
@@ -178,6 +178,15 @@ pub const GO_RULES: &[RuleSpec] = &[
         why: "Duplicate unexported helpers under different names split bug fixes and hide existing package utilities from future edits.",
         fix: "Reuse the existing unexported helper inside the package instead of re-implementing its body under a new name.",
     },
+    RuleSpec {
+        id: "GO_UI_STALE_REACTIVE_KEY",
+        lang: Lang::Go,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Error,
+        summary: "Retained reactive UI call uses a count-only `DynamicOn(len(...))` key or a single ID-field `For`/`Table` key while reading other fields by value.",
+        why: "Retained UI frameworks skip re-rendering when the key is unchanged, freezing stale titles, statuses, badges, or tooltips after in-place updates.",
+        fix: "Return a content digest string covering every mutable display field captured in the render closure (instead of `len(...)` or `item.ID` alone).",
+    },
 ];
 
 /// Builds a typed Go finding using metadata from `GO_RULES`.
@@ -223,7 +232,7 @@ mod tests {
 
     #[test]
     fn all_go_rules_have_unique_ids_and_self_explanatory_copy() {
-        assert_eq!(GO_RULES.len(), 19);
+        assert_eq!(GO_RULES.len(), 20);
         let mut seen = BTreeSet::new();
         for rule in GO_RULES {
             assert!(seen.insert(rule.id), "duplicate rule id: {}", rule.id);

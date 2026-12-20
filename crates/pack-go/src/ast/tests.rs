@@ -330,3 +330,34 @@ func RenderBad(s *ui.Signal[int]) []ui.Node {
     let pairs: Vec<(&str, usize)> = hits.iter().map(|f| (f.rule_id.as_str(), f.line)).collect();
     assert_eq!(pairs, vec![("GO_VIEW_RENDER_SIGNAL_WRITE", 12)]);
 }
+
+#[test]
+fn ast_detects_stale_reactive_keys_without_false_positives() {
+    let src = "\
+package view
+import \"example.com/app/ui\"
+type Item struct { ID, Title, Status string }
+func (it Item) Key() string { return it.ID + \":\" + it.Title }
+func Render(items *ui.Signal[[]Item], ids *ui.Signal[[]string]) {
+    ui.DynamicOn(func() int { return len(items.Get()) }, func(_ int) {})
+    ui.For(items, func(it Item) string { return it.ID }, func(it Item) {
+        row := it
+        ui.Text(row.Title)
+    })
+    ui.Table(items, func(it Item) string { return it.ID }, nil, func(it Item, col int) {
+        ui.Text(it.Status)
+    })
+    ui.For(items, func(it Item) string { return it.Key() }, func(it Item) { ui.Text(it.Title) })
+    ui.For(items, func(it Item) string { return it.ID + it.Title }, func(it Item) { ui.Text(it.Title) })
+    ui.For(ids, func(id string) string { return id }, func(id string) { ui.Text(id) })
+    ui.For(items, func(it Item) string { return it.ID }, func(it Item) { ui.Text(it.ID) })
+}
+";
+    let hits = scan_go_src("ui/view.go", src);
+    let stale_lines: Vec<usize> = hits
+        .iter()
+        .filter(|f| f.rule_id == "GO_UI_STALE_REACTIVE_KEY")
+        .map(|f| f.line)
+        .collect();
+    assert_eq!(stale_lines, vec![6, 7, 11], "hits: {hits:?}");
+}

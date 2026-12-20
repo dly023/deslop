@@ -228,4 +228,15 @@ pub const GO_PROBES: &[RuleProbe] = &[
             "package util\nimport \"strings\"\nfunc sumNames(items []Entry) int {\n  total := 0\n  for _, item := range items {\n    clean := strings.TrimSpace(item.Name)\n    if clean != \"\" {\n      total += len(clean)\n    }\n  }\n  return total\n}\nfunc sumTitles(items []Entry) int {\n  total := 0\n  for _, item := range items {\n    clean := strings.TrimSpace(item.Title)\n    if clean != \"\" {\n      total += len(clean)\n    }\n  }\n  return total\n}\n",
         )],
     },
+    RuleProbe {
+        rule_id: "GO_UI_STALE_REACTIVE_KEY",
+        bad_files: &[(
+            "ui/list.go",
+            "package view\nimport \"example.com/app/ui\"\ntype Row struct { ID, Title string }\nfunc Render(rows *ui.Signal[[]Row]) {\n  ui.DynamicOn(func() int { return len(rows.Get()) }, func(_ int) {})\n  ui.For(rows, func(r Row) string { return r.ID }, func(r Row) { ui.Text(r.Title) })\n}\n",
+        )],
+        good_files: &[(
+            "ui/list.go",
+            "package view\nimport \"example.com/app/ui\"\ntype Row struct { ID, Title string }\nfunc rowKey(r Row) string { return r.ID + \":\" + r.Title }\nfunc Render(rows *ui.Signal[[]Row], ids *ui.Signal[[]string]) {\n  ui.For(rows, rowKey, func(r Row) { ui.Text(r.Title) })\n  ui.For(ids, func(id string) string { return id }, func(id string) { ui.Text(id) })\n}\n",
+        )],
+    },
 ];

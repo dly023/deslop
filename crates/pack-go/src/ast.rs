@@ -1,6 +1,7 @@
 //! AST-backed Go D0 rule scanner built on `tree-sitter-go` with transparent lexical fallback.
 
 pub(crate) mod helpers;
+mod reactive_keys;
 
 use std::collections::BTreeSet;
 
@@ -379,6 +380,12 @@ impl GoAstVisitor<'_> {
                 .is_some_and(|args| subtree_has_sql_concat(args, self.bytes))
         {
             self.emit("GO_SQL_STRING_CONCAT", node);
+        }
+
+        if self.ui_reactive
+            && reactive_keys::is_stale_reactive_key_call(node, field_name, func_text, self.bytes)
+        {
+            self.emit("GO_UI_STALE_REACTIVE_KEY", node);
         }
 
         if self.ui_reactive
