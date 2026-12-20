@@ -2,7 +2,9 @@
 
 pub mod dag;
 pub mod dsm;
+pub mod fingerprint;
 pub mod gha;
+pub mod git_diff;
 pub mod rules;
 pub mod walker;
 pub mod workspace_roots;

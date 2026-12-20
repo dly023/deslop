@@ -17,11 +17,12 @@ use serde_json::{Value, json};
 use crate::args::{CliOutput, Command, TaintPolicy, parse_args};
 use crate::cmd_ai::{handle_ai_crate_context, handle_ai_review_copy, handle_ai_sync};
 use crate::cmd_arch::handle_dsm;
-use crate::cmd_mcp::handle_mcp_action;
+use crate::cmd_hook::handle_hook_action;
 use crate::cmd_receipt::{handle_inspect, handle_selftest, handle_waive};
 use crate::cmd_rust::{handle_deps, handle_timings};
 use crate::help::help_text;
 use crate::io_out::{write_err, write_out};
+use crate::mcp::handle_mcp_action;
 
 /// Dispatches CLI arguments and returns POSIX-style exit code (`0` pass, `1` error, `2` failed check/gate/diff).
 #[must_use]
@@ -54,10 +55,11 @@ pub(crate) fn dispatch(raw_args: &[String]) -> i32 {
         Command::Check {
             root,
             scope,
+            base_rev,
             strict,
             lang,
             format,
-        } => handle_check(&root, scope, strict, lang, format, &packs),
+        } => handle_check(&root, scope, base_rev, strict, lang, format, &packs),
         Command::Gate {
             root,
             phase,
@@ -106,6 +108,7 @@ pub(crate) fn dispatch(raw_args: &[String]) -> i32 {
         } => handle_ai_crate_context(&root, crate_name.as_deref(), mode, output),
         Command::Selftest { keep, output } => handle_selftest(keep, &packs, output),
         Command::Mcp(action) => handle_mcp_action(action, &packs),
+        Command::Hook(action) => handle_hook_action(action, &packs),
     }
 }
 
@@ -173,6 +176,7 @@ fn handle_init(
 fn handle_check(
     root: &Path,
     scope: ScanScope,
+    base_rev: Option<String>,
     strict: StrictMode,
     lang: Option<core_contract::types::Lang>,
     format: core_contract::types::OutputFormat,
@@ -180,6 +184,7 @@ fn handle_check(
 ) -> i32 {
     let mut opts = CheckOptions::default_now();
     opts.scope = scope;
+    opts.base_rev = base_rev;
     opts.lang_filter = lang;
     match run_check(root, &opts, packs) {
         Ok(rep) => {

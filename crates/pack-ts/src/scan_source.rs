@@ -147,6 +147,15 @@ pub(crate) fn scan_ts_content(file: &ScannedFile, raw: &str, raw_lines: &[&str])
             ));
         }
 
+        if is_redundant_catch(&stripped, idx) {
+            findings.push(build_ts_finding(
+                "TS_REDUNDANT_CATCH",
+                &file.rel_path,
+                line_no,
+                raw_line,
+            ));
+        }
+
         if has_hardcoded_fallback_secret(raw_line) {
             findings.push(build_ts_finding(
                 "TS_HARDCODED_FALLBACK_SECRET",
@@ -215,6 +224,38 @@ pub(crate) fn scan_ts_content(file: &ScannedFile, raw: &str, raw_lines: &[&str])
 
     findings.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.rule_id.cmp(&b.rule_id)));
     findings
+}
+
+fn is_redundant_catch(stripped: &[String], idx: usize) -> bool {
+    let Some(code) = stripped.get(idx).map(|l| l.trim()) else {
+        return false;
+    };
+    let Some(after_catch) = code.split_once("catch").map(|(_, rest)| rest.trim()) else {
+        return false;
+    };
+    let Some(after_lparen) = after_catch.strip_prefix('(') else {
+        return false;
+    };
+    let Some((binding_raw, after_rparen)) = after_lparen.split_once(')') else {
+        return false;
+    };
+    let binding = binding_raw.split(':').next().unwrap_or("").trim();
+    if binding.is_empty()
+        || !binding
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
+    {
+        return false;
+    }
+    let body = after_rparen.trim();
+    let Some(inner) = body.strip_prefix('{').and_then(|s| s.strip_suffix('}')) else {
+        return false;
+    };
+    let stmt = inner.trim().trim_end_matches(';').trim();
+    let Some(thrown) = stmt.strip_prefix("throw").map(str::trim) else {
+        return false;
+    };
+    thrown == binding
 }
 
 fn has_unjustified_suppression(raw_line: &str) -> bool {

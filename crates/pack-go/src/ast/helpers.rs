@@ -8,7 +8,7 @@ thread_local! {
     static GO_PARSER: RefCell<Option<Parser>> = const { RefCell::new(None) };
 }
 
-pub(super) fn parse_go_tree(raw: &str) -> Option<Tree> {
+pub(crate) fn parse_go_tree(raw: &str) -> Option<Tree> {
     GO_PARSER.with(|cell| {
         let mut guard = cell.borrow_mut();
         if guard.is_none() {

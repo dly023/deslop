@@ -13,8 +13,9 @@ use core_contract::types::{
 use core_io::atomic_write;
 use core_ratchet::waiver::{apply_waivers, load_project_waivers};
 use core_receipt::builder::{GitDirtyState, ReceiptInput, build_receipt, receipt_to_json};
+use core_scanner::git_diff::{ChangedLineMap, collect_git_changes, finding_matches_changed_lines};
 use core_scanner::rules::scan_core_filtered;
-use core_scanner::walker::{ScannedFile, git_changed_files, git_head_and_dirty};
+use core_scanner::walker::{ScannedFile, git_head_and_dirty};
 use core_scanner::workspace_roots::WorkspaceSnapshot;
 
 use crate::doctor_init::select_packs_in_snapshot;
@@ -24,20 +25,24 @@ use crate::step_exec::{
     evaluate_optional_baseline, run_gha_zizmor_step_timed, snapshot_has_gha_workflows,
 };
 
-/// Scope filter controlling whether all workspace files or only uncommitted changes are scanned.
+/// Scope filter controlling whether all workspace files or only uncommitted/base-diffed changes are scanned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScanScope {
     /// Scan all tracked/unignored files in the repository.
     FullRepo,
-    /// Scan only modified and untracked files from `git status --porcelain`.
+    /// Scan only modified and untracked files from Git status/diff.
     ChangedOnly,
+    /// Report findings only on added/modified line hunks (plus file-wide structural rules on touched files).
+    ChangedLines,
 }
 
 /// Options controlling `deslop check`.
 #[derive(Debug, Clone)]
 pub struct CheckOptions {
-    /// Scan whole workspace or changed files only.
+    /// Scan whole workspace, changed files, or changed line hunks only.
     pub scope: ScanScope,
+    /// Optional Git base revision for `git diff <base>` (e.g. `HEAD~1`, `origin/main`).
+    pub base_rev: Option<String>,
     /// Optional language filter (`None` enables all detected/configured packs).
     pub lang_filter: Option<Lang>,
     /// Today's `YYYY-MM-DD` date (injected explicitly for deterministic tests).
@@ -50,6 +55,7 @@ impl CheckOptions {
     pub fn default_now() -> Self {
         Self {
             scope: ScanScope::FullRepo,
+            base_rev: None,
             lang_filter: None,
             today_ymd: today_ymd(),
         }
@@ -138,7 +144,15 @@ fn run_check_with_snapshot(
     let all_files = snapshot.files().to_vec();
     let existing_files: BTreeSet<String> = all_files.iter().map(|f| f.rel_path.clone()).collect();
 
-    let files_to_scan = select_files(root, opts.scope, all_files);
+    let changed_map = if opts.scope != ScanScope::FullRepo || opts.base_rev.is_some() {
+        collect_git_changes(root, opts.base_rev.as_deref())?
+    } else {
+        None
+    };
+    let is_partial = changed_map.is_some();
+    let files_to_scan = select_files(changed_map.as_ref(), all_files);
+    let scanned_paths: BTreeSet<String> =
+        files_to_scan.iter().map(|f| f.rel_path.clone()).collect();
     let enabled_packs =
         select_packs_in_snapshot(root, config, Some(snapshot), opts.lang_filter, packs);
 
@@ -147,6 +161,7 @@ fn run_check_with_snapshot(
     let ctx = ScanContext {
         root,
         files: &files_to_scan,
+        all_files: snapshot.files(),
         config,
     };
 
@@ -183,21 +198,47 @@ fn run_check_with_snapshot(
 
     waiver_file_findings.extend(waiver_outcome.active_findings);
     let mut findings = waiver_file_findings;
+    let mut stale_waivers = waiver_outcome.stale_waivers;
 
-    let ratchet_regressions = evaluate_optional_baseline(root, &findings, &existing_files)?;
-    for reg in ratchet_regressions {
-        findings.push(Finding {
-            rule_id: "CORE_RATCHET_REGRESSION".to_string(),
-            lang: Lang::Agnostic,
-            layer: Layer::StaticD0,
-            severity: Severity::Error,
-            file: ".deslop/baseline.json".to_string(),
-            line: 1,
-            what: reg,
-            why: "Debt ratchets prevent legacy violations from creeping back upward.".to_string(),
-            fix: "Fix the newly introduced violation instead of raising the baseline.".to_string(),
-            snippet: String::new(),
+    if is_partial {
+        let mut suppressed_stale = 0usize;
+        findings.retain(|f| {
+            if f.rule_id != "CORE_STALE_WAIVER" {
+                return true;
+            }
+            if is_stale_waiver_from_unscanned_file(f, &existing_files, &scanned_paths) {
+                suppressed_stale += 1;
+                return false;
+            }
+            true
         });
+        stale_waivers = stale_waivers.saturating_sub(suppressed_stale);
+    }
+
+    if opts.scope == ScanScope::ChangedLines
+        && let Some(ref map) = changed_map
+    {
+        findings.retain(|f| finding_matches_changed_lines(f, map));
+    }
+
+    if opts.scope != ScanScope::ChangedLines {
+        let ratchet_regressions = evaluate_optional_baseline(root, &findings, &existing_files)?;
+        for reg in ratchet_regressions {
+            findings.push(Finding {
+                rule_id: "CORE_RATCHET_REGRESSION".to_string(),
+                lang: Lang::Agnostic,
+                layer: Layer::StaticD0,
+                severity: Severity::Error,
+                file: ".deslop/baseline.json".to_string(),
+                line: 1,
+                what: reg,
+                why: "Debt ratchets prevent legacy violations from creeping back upward."
+                    .to_string(),
+                fix: "Fix the newly introduced violation instead of raising the baseline."
+                    .to_string(),
+                snippet: String::new(),
+            });
+        }
     }
 
     findings.sort_by(|a, b| {
@@ -231,7 +272,7 @@ fn run_check_with_snapshot(
         errors,
         warnings,
         waived_count: waiver_outcome.waived_count,
-        stale_waivers: waiver_outcome.stale_waivers,
+        stale_waivers,
         score,
         duration_ms,
     };
@@ -256,6 +297,7 @@ pub fn run_gate(
     let snapshot = WorkspaceSnapshot::discover(root, &config);
     let check_opts = CheckOptions {
         scope: ScanScope::FullRepo,
+        base_rev: None,
         lang_filter: opts.lang_filter,
         today_ymd: opts.today_ymd,
     };
@@ -364,14 +406,23 @@ pub fn run_gate(
     })
 }
 
-fn select_files(root: &Path, scope: ScanScope, all: Vec<ScannedFile>) -> Vec<ScannedFile> {
-    if scope == ScanScope::FullRepo {
-        return all;
-    }
-    let Some(changed) = git_changed_files(root) else {
+fn select_files(changed: Option<&ChangedLineMap>, all: Vec<ScannedFile>) -> Vec<ScannedFile> {
+    let Some(map) = changed else {
         return all;
     };
     all.into_iter()
-        .filter(|f| changed.contains(&f.rel_path) || f.is_manifest)
+        .filter(|f| map.contains_key(&f.rel_path) || f.is_manifest)
         .collect()
+}
+
+fn is_stale_waiver_from_unscanned_file(
+    finding: &Finding,
+    existing_files: &BTreeSet<String>,
+    scanned_paths: &BTreeSet<String>,
+) -> bool {
+    let Some(file_part) = finding.snippet.split("file=").nth(1) else {
+        return false;
+    };
+    let target = file_part.trim();
+    target == "*" || (existing_files.contains(target) && !scanned_paths.contains(target))
 }

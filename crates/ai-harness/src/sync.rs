@@ -112,6 +112,11 @@ fn build_expected_files() -> BTreeMap<String, String> {
         ".cursor-plugin/plugin.json".to_string(),
         render_cursor_manifest(),
     );
+    map.insert(
+        ".codex-plugin/plugin.json".to_string(),
+        render_codex_manifest(),
+    );
+    map.insert("hooks/hooks.json".to_string(), render_stop_hooks_json());
 
     for skill in SKILLS {
         map.insert(
@@ -189,6 +194,42 @@ fn render_cursor_manifest() -> String {
     m.insert("agents".to_string(), json!("./agents/"));
     let root = Value::Object(m);
     format!("{root:#}\n")
+}
+
+fn render_codex_manifest() -> String {
+    let mut m = common_manifest_fields();
+    m.insert(
+        "interface".to_string(),
+        json!({
+            "displayName": "deslop",
+            "shortDescription": "Run deterministic deslop Stop-Gate checks before finishing a turn.",
+            "category": "Developer Tools",
+            "capabilities": ["Hooks"],
+        }),
+    );
+    let root = Value::Object(m);
+    format!("{root:#}\n")
+}
+
+fn render_stop_hooks_json() -> String {
+    let doc = json!({
+        "description": "Run deterministic deslop Stop-Gate checks before finishing work in repositories enabling [gate].stop_gate = true.",
+        "hooks": {
+            "Stop": [
+                {
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": "deslop hook stop-gate",
+                            "timeout": 30,
+                            "statusMessage": "Running deslop Stop-Gate..."
+                        }
+                    ]
+                }
+            ]
+        }
+    });
+    format!("{doc:#}\n")
 }
 
 fn common_manifest_fields() -> Map<String, Value> {

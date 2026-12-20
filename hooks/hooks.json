@@ -1,0 +1,17 @@
+{
+  "description": "Run deterministic deslop Stop-Gate checks before finishing work in repositories enabling [gate].stop_gate = true.",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "command": "deslop hook stop-gate",
+            "statusMessage": "Running deslop Stop-Gate...",
+            "timeout": 30,
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  }
+}

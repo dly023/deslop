@@ -1,0 +1,21 @@
+{
+  "description": "Lean static checks, verification receipts, and engineering workflows for Rust, Go, and TypeScript.",
+  "interface": {
+    "capabilities": [
+      "Hooks"
+    ],
+    "category": "Developer Tools",
+    "displayName": "deslop",
+    "shortDescription": "Run deterministic deslop Stop-Gate checks before finishing a turn."
+  },
+  "keywords": [
+    "deslop",
+    "rust",
+    "go",
+    "typescript",
+    "verification"
+  ],
+  "license": "MIT",
+  "name": "deslop",
+  "version": "0.1.0"
+}

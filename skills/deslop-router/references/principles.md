@@ -48,7 +48,7 @@ These principles govern every code change, architecture decision, and review in 
 - **Layer 1 — Hard core (abstract early, keep narrow)**: Only four kinds of boundary earn an early shared abstraction:
   1. **Contracts & data shapes** — what crosses a boundary, never how it is produced (`core-contract` types, the `LanguagePack` trait, persisted receipt/waiver JSON). Keep contracts narrow: a trait that dictates call order or a growing `mode` enum is a process in disguise.
   2. **Stateless primitives** — deterministic, business-free transforms (`core_contract::hash`, `core_contract::time`); prefer a vetted crate over a hand-rolled one (§9).
-  3. **Thin I/O shells** — one adapter per uncontrolled outside world (`core-io` for files and subprocesses), shaped by what callers need, never a universal gateway.
+  3. **Thin I/O shells** — one adapter per uncontrolled outside world (`core-io` for files and subprocesses), shaped by what callers need, never a universal gateway. Use dependency injection only at real external boundaries (DB, filesystem, network, clock, model runtime, env); never pass `Deps` / `Dependencies` parameter bags into pure internal helpers or sibling functions.
   4. **Global invariants** — rules where one missed copy is an incident (rule catalogs, receipt taint logic, `RepoConfig` validation): one source of truth, locked into enums/newtypes and Able-to-fail tests so illegal states are unrepresentable.
 - **Layer 2 — Disposable leaves (never abstract processes)**: Commands, rule implementations, per-language scanners, workflows, and UI stay flat and independent. Do not extract shared business flows, "universal" forms or pipelines, or helpers steered by `bool`/`mode` flags—duplication is cheaper than the wrong abstraction. Refactor only when blocked on the current change (*make the change easy, then make the easy change*), never neighbors you did not touch.
 - **Co-change test**: Before extracting two similar pieces, ask *"When requirements shift in six months, must these change together, or will they likely diverge?"* Must change together → extract (true duplication). Likely to diverge → keep the duplication (coincidental similarity).
@@ -56,6 +56,7 @@ These principles govern every code change, architecture decision, and review in 
 ## 9. Dependencies by Evidence
 - Adopt external crates only when benchmarked performance, spec-compliant parsing, or correctness wins outweigh build cost—never out of habit and never as a zero-dependency dogma that produces brittle hand-rolled parsers.
 - Audit every dependency for permissive licensing and advisories (`cargo-deny`), keep heavy parsers isolated in leaf `pack-*` crates away from low fan-in cores, and keep workspace source `unsafe_code = "forbid"`.
+- When adapting an algorithm, rule, or config from an external OSS repository, add a nearby `// NOTICE:` permalink pinned to the exact commit SHA and line range (`#L<start>-L<end>`), never a floating branch URL.
 
 ## 10. Open-World Data Over Closed Identity
 - Before introducing any string literal, `match`/`switch` arm, fallback default, or UI tab/chip list, pass the **3-Question Open-World Gate**:

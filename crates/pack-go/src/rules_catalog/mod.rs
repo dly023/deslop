@@ -169,6 +169,15 @@ pub const GO_RULES: &[RuleSpec] = &[
         why: "Mutating reactive signals during render creates feedback-loop redraws, torn frame state, and violates retained-view purity.",
         fix: "Compute derived display values via `ui.NewMemo` or `s.Dynamic` during render, and move signal writes into event handlers (`OnClick`) or `ui.Watch`.",
     },
+    RuleSpec {
+        id: "GO_DUPLICATE_HELPER",
+        lang: Lang::Go,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Warning,
+        summary: "Non-trivial unexported helper duplicates another function in the same Go package after renaming local variables and parameters.",
+        why: "Duplicate unexported helpers under different names split bug fixes and hide existing package utilities from future edits.",
+        fix: "Reuse the existing unexported helper inside the package instead of re-implementing its body under a new name.",
+    },
 ];
 
 /// Builds a typed Go finding using metadata from `GO_RULES`.
@@ -214,7 +223,7 @@ mod tests {
 
     #[test]
     fn all_go_rules_have_unique_ids_and_self_explanatory_copy() {
-        assert_eq!(GO_RULES.len(), 18);
+        assert_eq!(GO_RULES.len(), 19);
         let mut seen = BTreeSet::new();
         for rule in GO_RULES {
             assert!(seen.insert(rule.id), "duplicate rule id: {}", rule.id);

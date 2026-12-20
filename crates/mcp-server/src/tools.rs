@@ -85,6 +85,14 @@ fn run_check_tool(
     packs: &[&dyn LanguagePack],
 ) -> ToolCallResult {
     let changed = bool_arg(args, "changed");
+    let changed_lines = bool_arg(args, "changed_lines");
+    let base_rev = match str_arg(args, "base") {
+        Some(raw) => match core_scanner::git_diff::validate_git_rev(raw) {
+            Ok(valid) => Some(valid.to_string()),
+            Err(msg) => return err_result(msg),
+        },
+        None => None,
+    };
     let strict = bool_arg(args, "strict");
     let summary_only = bool_arg(args, "summary_only");
     let max_findings = args
@@ -99,11 +107,14 @@ fn run_check_tool(
     };
 
     let mut opts = CheckOptions::default_now();
-    opts.scope = if changed {
+    opts.scope = if changed_lines || (base_rev.is_some() && !changed) {
+        ScanScope::ChangedLines
+    } else if changed {
         ScanScope::ChangedOnly
     } else {
         ScanScope::FullRepo
     };
+    opts.base_rev = base_rev;
     opts.lang_filter = lang;
 
     match run_check(root, &opts, packs) {

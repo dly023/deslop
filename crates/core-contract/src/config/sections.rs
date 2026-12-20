@@ -46,6 +46,25 @@ pub(crate) struct RawWireSection {
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct RawGateSection {
     pub(crate) step_timeout_ms: Option<u64>,
+    pub(crate) stop_gate: Option<bool>,
+    pub(crate) stop_gate_max_rounds: Option<u32>,
+}
+
+/// Validates `[gate].stop_gate_max_rounds` within `1..=32`.
+pub(crate) fn resolve_stop_gate_max_rounds(
+    explicit: Option<u32>,
+    default_rounds: u32,
+) -> Result<u32, String> {
+    let Some(rounds) = explicit else {
+        return Ok(default_rounds);
+    };
+    if !(1..=32).contains(&rounds) {
+        return Err(
+            "Invalid deslop.toml: `[gate].stop_gate_max_rounds` must be between 1 and 32."
+                .to_string(),
+        );
+    }
+    Ok(rounds)
 }
 
 /// Merges legacy flat `rust_*` keys with the `[rust]` section and rejects contradictions.

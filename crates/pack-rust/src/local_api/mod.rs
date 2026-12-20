@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 
 mod surface;
 
+use crate::deps::parse_semver_key;
 use surface::{extract_surface_from_root, read_bounded_non_symlink};
 
 /// Extracted public API surface for a local workspace or cached registry crate.
@@ -285,15 +286,6 @@ fn parse_manifest_meta(raw: &str) -> ManifestMeta {
 
 fn crate_names_match(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b) || a.replace('-', "_") == b.replace('-', "_")
-}
-
-fn parse_semver_key(version: &str) -> (u64, u64, u64, String) {
-    let (core, pre) = version.split_once('-').unwrap_or((version, ""));
-    let mut nums = core.split('.');
-    let major = nums.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-    let minor = nums.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-    let patch = nums.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-    (major, minor, patch, pre.to_string())
 }
 
 #[cfg(test)]

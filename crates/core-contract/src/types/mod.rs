@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 pub use enums::{
     DefaultFeaturesMode, FileScope, Lang, Layer, OutputFormat, Phase, RustFeatureSelection,
-    Severity, Status, StrictMode,
+    Severity, Status, StopGateMode, StrictMode,
 };
 use serde::{Deserialize, Serialize};
 
@@ -232,6 +232,9 @@ pub struct CustomRule {
 /// Default maximum duration in milliseconds for individual `deslop gate` steps.
 pub const DEFAULT_GATE_TIMEOUT_MS: u64 = 180_000;
 
+/// Default maximum consecutive blocking rounds permitted by `deslop hook stop-gate`.
+pub const DEFAULT_STOP_GATE_MAX_ROUNDS: u32 = 5;
+
 /// Default peer-isolated layer prefixes for `CORE_BOUNDARY_DAG`.
 #[must_use]
 pub fn default_isolated_layers() -> Vec<String> {
@@ -320,6 +323,10 @@ pub struct RepoConfig {
     pub isolated_layers: Vec<String>,
     /// Per-step timeout in milliseconds for `deslop gate` subprocess steps.
     pub gate_timeout_ms: u64,
+    /// Whether the opt-in agent `Stop-Gate` hook runs for this repository.
+    pub stop_gate: StopGateMode,
+    /// Maximum consecutive `Stop-Gate` rounds before allowing the agent turn to finish (`1..=32`).
+    pub stop_gate_max_rounds: u32,
     /// Relative directory names skipped during scanning.
     pub exclude_dirs: Vec<String>,
     /// Explicitly disabled rule IDs.
@@ -371,6 +378,8 @@ impl Default for RepoConfig {
             crate_order: Vec::new(),
             isolated_layers: default_isolated_layers(),
             gate_timeout_ms: DEFAULT_GATE_TIMEOUT_MS,
+            stop_gate: StopGateMode::Disabled,
+            stop_gate_max_rounds: DEFAULT_STOP_GATE_MAX_ROUNDS,
             exclude_dirs: Vec::new(),
             disabled_rules: Vec::new(),
             wire_dto_types: Vec::new(),

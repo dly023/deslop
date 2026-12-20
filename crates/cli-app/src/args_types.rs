@@ -9,6 +9,7 @@ use core_runner::runner::{ApplyMode, ScanScope};
 use core_runner::selftest::SelftestKeepMode;
 
 use crate::args_mcp::{CliOutput, McpAction, TaintPolicy};
+use crate::cmd_hook::HookAction;
 
 /// Whether `deslop ai crate-context` prints only or writes `.deslop/crate-context.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +35,7 @@ pub(crate) enum Command {
     Check {
         root: PathBuf,
         scope: ScanScope,
+        base_rev: Option<String>,
         strict: StrictMode,
         lang: Option<Lang>,
         format: OutputFormat,
@@ -98,4 +100,6 @@ pub(crate) enum Command {
     },
     /// Run or configure the stdio JSON-RPC 2.0 MCP server (`deslop mcp`).
     Mcp(McpAction),
+    /// Run or print native agent `Stop-Gate` hooks (`deslop hook`).
+    Hook(HookAction),
 }

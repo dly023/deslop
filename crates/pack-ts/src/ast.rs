@@ -7,9 +7,10 @@ use core_ratchet::reason::validate_reason;
 use core_scanner::walker::ScannedFile;
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    Argument, ArrowFunctionExpression, CallExpression, CatchClause, Expression, ForOfStatement,
-    Function, FunctionBody, LogicalExpression, LogicalOperator, MemberExpression, TSAsExpression,
-    TSType, TSTypeAssertion, UnaryExpression, UnaryOperator,
+    Argument, ArrowFunctionExpression, BindingPatternKind, CallExpression, CatchClause, Expression,
+    ForOfStatement, Function, FunctionBody, LogicalExpression, LogicalOperator, MemberExpression,
+    Statement, TSAsExpression, TSType, TSTypeAssertion, TryStatement, UnaryExpression,
+    UnaryOperator,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
@@ -106,6 +107,21 @@ impl<'a> Visit<'a> for TsAstVisitor<'_> {
             self.emit("TS_EMPTY_CATCH", it.span.start);
         }
         walk::walk_catch_clause(self, it);
+    }
+
+    fn visit_try_statement(&mut self, it: &TryStatement<'a>) {
+        if it.finalizer.is_none()
+            && let Some(ref handler) = it.handler
+            && handler.body.body.len() == 1
+            && let Some(ref param) = handler.param
+            && let BindingPatternKind::BindingIdentifier(ref bind_id) = param.pattern.kind
+            && let Some(Statement::ThrowStatement(throw_stmt)) = handler.body.body.first()
+            && let Expression::Identifier(thrown_id) = strip_parens(&throw_stmt.argument)
+            && thrown_id.name == bind_id.name
+        {
+            self.emit("TS_REDUNDANT_CATCH", handler.span.start);
+        }
+        walk::walk_try_statement(self, it);
     }
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {

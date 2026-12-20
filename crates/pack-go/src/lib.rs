@@ -4,6 +4,7 @@ pub mod arch_boundary;
 pub(crate) mod ast;
 pub mod build_gate;
 pub mod doctor_init;
+pub(crate) mod dup_helper;
 pub mod rules_catalog;
 pub mod scan_source;
 pub mod strip;
@@ -80,6 +81,10 @@ impl LanguagePack for GoPack {
         let mut scan = scan_source::scan_go_sources(ctx.files, ctx.config);
         scan.findings
             .extend(arch_boundary::check_go_arch_boundaries(ctx.root, ctx.files));
+        scan.findings.extend(dup_helper::scan_duplicate_go_helpers(
+            ctx.files,
+            ctx.all_files,
+        ));
         scan
     }
 

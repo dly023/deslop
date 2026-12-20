@@ -208,7 +208,7 @@ fn parse_manifest_features(raw: &str) -> Option<(String, Vec<String>)> {
     Some((name, feats))
 }
 
-fn parse_semver_key(version: &str) -> (u64, u64, u64, String) {
+pub(crate) fn parse_semver_key(version: &str) -> (u64, u64, u64, String) {
     let (core, pre) = version.split_once('-').unwrap_or((version, ""));
     let mut nums = core.split('.');
     let major = nums.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);

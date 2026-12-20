@@ -217,4 +217,15 @@ pub const GO_PROBES: &[RuleProbe] = &[
             "package view\nimport \"example.com/app/ui\"\nfunc RenderCard(ready *ui.Signal[bool]) ui.Node {\n  return ui.Button(\"ok\").OnClick(func() {\n    ready.Set(true)\n  })\n}\n",
         )],
     },
+    RuleProbe {
+        rule_id: "GO_DUPLICATE_HELPER",
+        bad_files: &[(
+            "internal/util/dup.go",
+            "package util\nimport \"strings\"\nfunc sumAlpha(items []string) int {\n  total := 0\n  for _, item := range items {\n    clean := strings.TrimSpace(item)\n    if clean != \"\" {\n      total += len(clean)\n    }\n  }\n  return total\n}\nfunc sumBeta(entries []string) int {\n  acc := 0\n  for _, entry := range entries {\n    trimmed := strings.TrimSpace(entry)\n    if trimmed != \"\" {\n      acc += len(trimmed)\n    }\n  }\n  return acc\n}\n",
+        )],
+        good_files: &[(
+            "internal/util/ok.go",
+            "package util\nimport \"strings\"\nfunc sumNames(items []Entry) int {\n  total := 0\n  for _, item := range items {\n    clean := strings.TrimSpace(item.Name)\n    if clean != \"\" {\n      total += len(clean)\n    }\n  }\n  return total\n}\nfunc sumTitles(items []Entry) int {\n  total := 0\n  for _, item := range items {\n    clean := strings.TrimSpace(item.Title)\n    if clean != \"\" {\n      total += len(clean)\n    }\n  }\n  return total\n}\n",
+        )],
+    },
 ];

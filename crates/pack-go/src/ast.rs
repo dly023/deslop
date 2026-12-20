@@ -1,6 +1,6 @@
 //! AST-backed Go D0 rule scanner built on `tree-sitter-go` with transparent lexical fallback.
 
-mod helpers;
+pub(crate) mod helpers;
 
 use std::collections::BTreeSet;
 

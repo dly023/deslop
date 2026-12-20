@@ -8,7 +8,10 @@ examine_globs = [
   "crates/core-contract/src/time.rs",
   "crates/core-contract/src/config/*.rs",
   "crates/core-scanner/src/dag.rs",
+  "crates/core-scanner/src/fingerprint.rs",
+  "crates/core-scanner/src/git_diff.rs",
   "crates/core-scanner/src/walker.rs",
+  "crates/core-runner/src/stop_gate.rs",
   "crates/pack-rust/src/ast/*.rs",
   "crates/pack-rust/src/ast/*/*.rs",
 ]

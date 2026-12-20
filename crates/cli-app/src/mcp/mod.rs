@@ -9,7 +9,9 @@ use serde_json::json;
 use crate::args_mcp::{CliOutput, McpAction, McpClientFilter, McpDryRun, McpProvider, McpScope};
 use crate::help::all_help_pages;
 use crate::io_out::{write_err, write_out};
-use crate::mcp_json::{
+mod json;
+
+use self::json::{
     JsonMcpClient, JsonMcpOp, MissingParentPolicy, inspect_json_mcp_status, mutate_json_mcp_config,
 };
 

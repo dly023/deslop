@@ -6,13 +6,13 @@ mod args_sub;
 mod args_types;
 mod cmd_ai;
 mod cmd_arch;
-mod cmd_mcp;
+mod cmd_hook;
 mod cmd_receipt;
 mod cmd_rust;
 mod commands;
 mod help;
 mod io_out;
-mod mcp_json;
+mod mcp;
 
 use std::process::ExitCode;
 

@@ -176,6 +176,16 @@ fn schema_check() -> Value {
                 "Only scan uncommitted files (default: false)",
             ),
             (
+                "changed_lines",
+                "boolean",
+                "Report findings only on modified/added Git diff line hunks plus file-wide structural rules (default: false)",
+            ),
+            (
+                "base",
+                "string",
+                "Optional Git base revision to diff against instead of HEAD (e.g. 'HEAD~1', 'origin/main'); implies changed_lines when changed is false",
+            ),
+            (
                 "strict",
                 "boolean",
                 "Treat warnings as errors when setting isError (default: false)",

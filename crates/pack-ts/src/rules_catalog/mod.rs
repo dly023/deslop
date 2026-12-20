@@ -106,6 +106,24 @@ pub const TS_RULES: &[RuleSpec] = &[
         why: "Upward imports across application layers introduce cycles and tangle core domain code with UI/framework shells.",
         fix: "Invert the dependency with callbacks/interfaces in the lower layer, or move shared types into a lower layer listed earlier in `ts_layer_order`.",
     },
+    RuleSpec {
+        id: "TS_REDUNDANT_CATCH",
+        lang: Lang::TypeScript,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Warning,
+        summary: "`try / catch` block catches an error only to immediately rethrow the exact same binding without adding context or `finally` cleanup.",
+        why: "Wrapping code in `try { ... } catch (e) { throw e; }` adds indentation noise and zero behavioral or diagnostic value.",
+        fix: "Delete the redundant `try / catch` wrapper, or wrap the rethrown error with actionable context (`throw new Error(\"Failed ...\", { cause: err })`).",
+    },
+    RuleSpec {
+        id: "TS_DUPLICATE_HELPER",
+        lang: Lang::TypeScript,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Warning,
+        summary: "Non-trivial unexported helper duplicates another function in the same package after renaming local variables and parameters.",
+        why: "Agents often re-implement existing private helpers under new names, splitting bug fixes and increasing maintenance overhead.",
+        fix: "Reuse the existing helper (export it internally within the package if needed) instead of duplicating its body.",
+    },
 ];
 
 /// Builds a typed TypeScript finding using metadata from `TS_RULES`.
@@ -151,7 +169,7 @@ mod tests {
 
     #[test]
     fn all_ts_rules_have_unique_ids_and_self_explanatory_copy() {
-        assert_eq!(TS_RULES.len(), 11);
+        assert_eq!(TS_RULES.len(), 13);
         let mut seen = BTreeSet::new();
         for rule in TS_RULES {
             assert!(seen.insert(rule.id), "duplicate rule id: {}", rule.id);

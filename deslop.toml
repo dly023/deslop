@@ -19,3 +19,6 @@ crate_order = [
 isolated_layers = ["pack"]
 exclude_dirs = ["tests/fixtures"]
 disabled_rules = []
+
+[gate]
+stop_gate = true

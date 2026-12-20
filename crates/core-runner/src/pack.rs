@@ -16,8 +16,10 @@ use serde_json::{Value, json};
 pub struct ScanContext<'a> {
     /// Repository root directory.
     pub root: &'a Path,
-    /// Discovered files (already filtered when `--changed` is used).
+    /// Target files to report findings on (filtered when `--changed` or `--changed-lines` is used).
     pub files: &'a [ScannedFile],
+    /// Complete workspace file snapshot so cross-file rules see untouched siblings during partial scans.
+    pub all_files: &'a [ScannedFile],
     /// Loaded `deslop.toml` settings.
     pub config: &'a RepoConfig,
 }

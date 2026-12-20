@@ -22,6 +22,8 @@ fn sync_writes_all_harnesses_detects_drift_and_enforces_codex_and_agent_rules() 
     assert!(root.join("plugin.json").is_file());
     assert!(root.join(".claude-plugin/plugin.json").is_file());
     assert!(root.join(".cursor-plugin/plugin.json").is_file());
+    assert!(root.join(".codex-plugin/plugin.json").is_file());
+    assert!(root.join("hooks/hooks.json").is_file());
     assert!(
         root.join("skills/deslop-router/agents/openai.yaml")
             .is_file()

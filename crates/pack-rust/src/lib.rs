@@ -89,6 +89,11 @@ impl LanguagePack for RustPack {
         let mut scan = scan::source::scan_rust_sources(ctx.root, ctx.files);
         scan.findings
             .extend(scan::manifest::scan_cargo_manifests(ctx.root, ctx.files));
+        scan.findings
+            .extend(ast::dup_helper::scan_duplicate_rust_helpers(
+                ctx.files,
+                ctx.all_files,
+            ));
         scan
     }
 

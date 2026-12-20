@@ -16,6 +16,7 @@ pub(crate) fn help_text(topic: Option<&str>) -> &'static str {
         Some("selftest") => HELP_SELFTEST,
         Some("ai") => HELP_AI,
         Some("mcp") => HELP_MCP,
+        Some("hook") => HELP_HOOK,
         _ => HELP_ROOT,
     }
 }
@@ -37,6 +38,7 @@ pub(crate) const fn all_help_pages() -> &'static [(&'static str, &'static str)] 
         ("selftest", HELP_SELFTEST),
         ("ai", HELP_AI),
         ("mcp", HELP_MCP),
+        ("hook", HELP_HOOK),
     ]
 }
 
@@ -62,6 +64,7 @@ LIFECYCLE COMMANDS (in workflow order)
   selftest  [verify]     Plant broken and clean fixtures to prove deslop rules and receipt diffs catch real defects
   ai        [harness]    Generate/check multi-agent plugin files, crate context, or copy-review packet
   mcp       [agent]      Run the stdio MCP server or print/install/check client registrations
+  hook      [agent]      Run fast opt-in agent Stop-Gate hooks or print Claude/Codex hook snippets
 
 EXAMPLES
   deslop doctor
@@ -109,8 +112,10 @@ const HELP_CHECK: &str = "\
 deslop check — run sub-second static checks without compiling (phase: pre-commit)
 
 FLAGS
-  --changed     Scan only files changed/untracked in git (plus manifests)
-  --strict      Treat warnings (not only errors) as a failing exit code (2)
+  --changed        Scan only files changed/untracked in git (plus manifests)
+  --changed-lines  Report findings only on modified/added Git diff hunks (plus file-wide structural rules)
+  --base <rev>     Compare against Git revision <rev> instead of HEAD (implies --changed-lines when no scope flag is set)
+  --strict         Treat warnings (not only errors) as a failing exit code (2)
   --lang <l>    Filter to a specific pack: rust, go, typescript (ts), or wire
   --format <f>  Output format: human (default), json, sarif (SARIF 2.1.0 for code-scanning tools),
                 or github (GitHub Actions annotations)
@@ -298,4 +303,20 @@ WHAT THE SERVER EXPOSES
          deslop_ai_sync, deslop_review_copy, deslop_selftest, and deslop_crate_context.
          (Waivers are intentionally human-only via CLI `deslop waive`.)
   Prompts: rust_metacognition, rust_review, rust_port, deletion_first_audit, copy_clarity_review.
+";
+
+const HELP_HOOK: &str = "\
+deslop hook — run native agent Stop-Gate hooks or print client config snippets
+
+USAGE
+  deslop hook stop-gate [--cwd <dir>] [--session-id <id>] [--scope changed-lines|changed|full]
+                        [--strict] [--force] [--max-rounds <1..=32>] [--state-dir <dir>]
+  deslop hook print [--client claude|codex|all]
+
+HOW STOP-GATE WORKS
+  Opt-in per repository: returns `{}` immediately unless `deslop.toml` sets `[gate] stop_gate = true`
+  (or `--force` is passed). Reads optional Claude/Codex JSON payloads on stdin and writes session
+  state outside the repository so `git status` stays clean.
+  Anti-loop escape valve: identical consecutive findings or reaching `stop_gate_max_rounds` (default: 5)
+  switches from `decision: \"block\"` to a non-blocking `systemMessage`.
 ";

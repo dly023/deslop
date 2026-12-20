@@ -117,6 +117,16 @@ impl Severity {
     }
 }
 
+/// Whether the opt-in agent `Stop-Gate` hook runs automatically for this repository.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StopGateMode {
+    /// `deslop hook stop-gate` returns `{}` immediately unless `--force` is passed.
+    #[default]
+    Disabled,
+    /// `deslop hook stop-gate` audits changes before an agent ends its turn.
+    Enabled,
+}
+
 /// Classification of a scanned file's role in the project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FileScope {

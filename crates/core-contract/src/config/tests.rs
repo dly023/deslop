@@ -162,6 +162,23 @@ step_timeout_ms = 60000
     let boundary_timeout = parse_repo_config("[gate]\nstep_timeout_ms = 1000\n").unwrap();
     assert_eq!(boundary_timeout.gate_timeout_ms, 1_000);
 
+    let sg_enabled =
+        parse_repo_config("[gate]\nstop_gate = true\nstop_gate_max_rounds = 7\n").unwrap();
+    assert_eq!(sg_enabled.stop_gate, crate::types::StopGateMode::Enabled);
+    assert_eq!(sg_enabled.stop_gate_max_rounds, 7);
+
+    let sg_min = parse_repo_config("[gate]\nstop_gate_max_rounds = 1\n").unwrap();
+    assert_eq!(sg_min.stop_gate_max_rounds, 1);
+
+    let sg_max = parse_repo_config("[gate]\nstop_gate_max_rounds = 32\n").unwrap();
+    assert_eq!(sg_max.stop_gate_max_rounds, 32);
+
+    let sg_zero = parse_repo_config("[gate]\nstop_gate_max_rounds = 0\n").unwrap_err();
+    assert!(sg_zero.contains("between 1 and 32"), "got: {sg_zero}");
+
+    let sg_high = parse_repo_config("[gate]\nstop_gate_max_rounds = 33\n").unwrap_err();
+    assert!(sg_high.contains("between 1 and 32"), "got: {sg_high}");
+
     let empty_api = parse_repo_config("[wire]\napi_prefixes = [\"\"]\n").unwrap_err();
     assert!(empty_api.contains("must not be empty"), "got: {empty_api}");
 

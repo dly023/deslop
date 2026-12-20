@@ -11,10 +11,10 @@ use serde::Deserialize;
 use self::sections::{
     RawGateSection, RawGoSection, RawRustSection, RawTsSection, RawWireSection,
     merge_rust_features, merge_unique_strings, resolve_gate_timeout_ms,
-    resolve_optional_nonempty_list, validate_nonempty_entries,
+    resolve_optional_nonempty_list, resolve_stop_gate_max_rounds, validate_nonempty_entries,
 };
 use crate::custom_rule::{RawCustomRule, parse_custom_rules};
-use crate::types::{Lang, RepoConfig};
+use crate::types::{Lang, RepoConfig, StopGateMode};
 
 const ALLOWED_KEYS: &str = "languages, max_prod_file_lines, max_prod_file_lines_by_lang, layer_order, crate_order, isolated_layers, gate_timeout_ms, ts_layer_order, ts_tla_specs, exclude_dirs, disabled_rules, wire_dto_types, wire_client_dirs, wire_api_prefixes, wire_codec_globs, rust_features, rust_all_features, rust_no_default_features, custom_rules, [rust], [go], [ts], [wire], [gate]";
 
@@ -89,6 +89,11 @@ pub(crate) fn parse_repo_config(raw: &str) -> Result<RepoConfig, String> {
         parsed.gate.step_timeout_ms,
         cfg.gate_timeout_ms,
     )?;
+    if parsed.gate.stop_gate == Some(true) {
+        cfg.stop_gate = StopGateMode::Enabled;
+    }
+    cfg.stop_gate_max_rounds =
+        resolve_stop_gate_max_rounds(parsed.gate.stop_gate_max_rounds, cfg.stop_gate_max_rounds)?;
     cfg.exclude_dirs = parsed.exclude_dirs;
     cfg.disabled_rules = parsed.disabled_rules;
 

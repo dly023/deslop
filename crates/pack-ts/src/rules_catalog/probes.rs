@@ -133,4 +133,26 @@ pub const TS_PROBES: &[RuleProbe] = &[
             ),
         ],
     },
+    RuleProbe {
+        rule_id: "TS_REDUNDANT_CATCH",
+        bad_files: &[(
+            "src/load.ts",
+            "export function load(raw: string) { try { return JSON.parse(raw); } catch (err) { throw err; } }\n",
+        )],
+        good_files: &[(
+            "src/load.ts",
+            "export function load(raw: string) { try { return JSON.parse(raw); } catch (err) { throw new Error('Invalid JSON', { cause: err }); } }\n",
+        )],
+    },
+    RuleProbe {
+        rule_id: "TS_DUPLICATE_HELPER",
+        bad_files: &[(
+            "src/util.ts",
+            "function sumAlpha(items: string[]): number {\n  let total = 0;\n  for (const item of items) {\n    const clean = item.trim();\n    if (clean.length > 0) {\n      total += clean.length;\n    }\n  }\n  return total;\n}\nfunction sumBeta(entries: string[]): number {\n  let acc = 0;\n  for (const entry of entries) {\n    const trimmed = entry.trim();\n    if (trimmed.length > 0) {\n      acc += trimmed.length;\n    }\n  }\n  return acc;\n}\n",
+        )],
+        good_files: &[(
+            "src/util.ts",
+            "function sumNames(items: Entry[]): number {\n  let total = 0;\n  for (const item of items) {\n    const clean = item.name.trim();\n    if (clean.length > 0) {\n      total += clean.length;\n    }\n  }\n  return total;\n}\nfunction sumTitles(items: Entry[]): number {\n  let total = 0;\n  for (const item of items) {\n    const clean = item.title.trim();\n    if (clean.length > 0) {\n      total += clean.length;\n    }\n  }\n  return total;\n}\n",
+        )],
+    },
 ];

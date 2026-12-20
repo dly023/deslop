@@ -8,9 +8,11 @@ use crate::args_sub::{
     parse_ai, parse_inspect, parse_root_and_output, parse_selftest, parse_timings, parse_waive,
 };
 pub(crate) use crate::args_types::{Command, CrateContextMode};
+use crate::cmd_hook::parse_hook_args;
 use core_contract::types::{Lang, OutputFormat, Phase, StrictMode};
 use core_runner::pack::FailFastMode;
 use core_runner::runner::{ApplyMode, ScanScope};
+use core_scanner::git_diff::validate_git_rev;
 
 /// Parses raw CLI arguments (excluding `argv[0]`) into `Command`.
 ///
@@ -46,8 +48,9 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Command, String> {
         "ai" => parse_ai(rest),
         "selftest" => parse_selftest(rest),
         "mcp" => parse_mcp_args(rest).map(Command::Mcp),
+        "hook" => parse_hook_args(rest).map(Command::Hook),
         other => Err(format!(
-            "Unknown command '{other}'. Valid commands: doctor, init, check, gate, inspect, waive, deps, dsm, timings, selftest, ai, mcp. Run `deslop --help` to see usage."
+            "Unknown command '{other}'. Valid commands: doctor, init, check, gate, inspect, waive, deps, dsm, timings, selftest, ai, mcp, hook. Run `deslop --help` to see usage."
         )),
     }
 }
@@ -92,6 +95,7 @@ fn parse_init(args: &[String]) -> Result<Command, String> {
 fn parse_check(args: &[String]) -> Result<Command, String> {
     let mut root = PathBuf::from(".");
     let mut scope = ScanScope::FullRepo;
+    let mut base_rev = None;
     let mut strict = StrictMode::Standard;
     let mut lang = None;
     let mut format = OutputFormat::Human;
@@ -100,6 +104,14 @@ fn parse_check(args: &[String]) -> Result<Command, String> {
         match args[i].as_str() {
             "--cwd" => root = PathBuf::from(req_val(args, &mut i, "--cwd", "check")?),
             "--changed" => scope = ScanScope::ChangedOnly,
+            "--changed-lines" => scope = ScanScope::ChangedLines,
+            "--base" => {
+                let raw = req_val(args, &mut i, "--base", "check")?;
+                base_rev = Some(validate_git_rev(raw)?.to_string());
+                if scope == ScanScope::FullRepo {
+                    scope = ScanScope::ChangedLines;
+                }
+            }
             "--strict" => strict = StrictMode::Strict,
             "--json" => format = OutputFormat::Json,
             "--sarif" => format = OutputFormat::Sarif,
@@ -131,6 +143,7 @@ fn parse_check(args: &[String]) -> Result<Command, String> {
     Ok(Command::Check {
         root,
         scope,
+        base_rev,
         strict,
         lang,
         format,

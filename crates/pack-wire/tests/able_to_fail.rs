@@ -33,6 +33,7 @@ fn scan_wire_fixture(files: &[(&str, &str)]) -> Result<Vec<Finding>, String> {
     let ctx = ScanContext {
         root: &root,
         files: &discovered,
+        all_files: &discovered,
         config: &cfg,
     };
     let findings = pack.scan_static(&ctx).findings;

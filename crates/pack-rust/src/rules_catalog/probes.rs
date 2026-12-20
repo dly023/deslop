@@ -390,4 +390,35 @@ pub const RUST_PROBES: &[RuleProbe] = &[
             "const MAX_BODY: usize = 4 * 1024 * 1024;\nasync fn read(body: Body) -> usize { axum::body::to_bytes(body, MAX_BODY).await.map(|b| b.len()).unwrap_or(0) }\n",
         )],
     },
+    RuleProbe {
+        rule_id: "RUST_DUPLICATE_HELPER",
+        bad_files: &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"dup_demo\"\nversion = \"0.1.0\"\n",
+            ),
+            (
+                "src/a.rs",
+                "fn alpha(items: &[String]) -> usize {\n    let mut total = 0usize;\n    for item in items {\n        let trimmed = item.trim();\n        if !trimmed.is_empty() {\n            total += trimmed.len();\n        }\n    }\n    total\n}\n",
+            ),
+            (
+                "src/b.rs",
+                "fn beta(entries: &[String]) -> usize {\n    let mut acc = 0usize;\n    for entry in entries {\n        let clean = entry.trim();\n        if !clean.is_empty() {\n            acc += clean.len();\n        }\n    }\n    acc\n}\n",
+            ),
+        ],
+        good_files: &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"dup_demo\"\nversion = \"0.1.0\"\n",
+            ),
+            (
+                "src/a.rs",
+                "fn alpha(items: &[Item]) -> usize {\n    let mut total = 0usize;\n    for item in items {\n        let trimmed = item.name.trim();\n        if !trimmed.is_empty() {\n            total += trimmed.len();\n        }\n    }\n    total\n}\n",
+            ),
+            (
+                "src/b.rs",
+                "fn beta(items: &[Item]) -> usize {\n    let mut total = 0usize;\n    for item in items {\n        let trimmed = item.title.trim();\n        if !trimmed.is_empty() {\n            total += trimmed.len();\n        }\n    }\n    total\n}\n",
+            ),
+        ],
+    },
 ];

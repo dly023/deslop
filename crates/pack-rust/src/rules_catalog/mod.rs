@@ -359,6 +359,15 @@ pub const RUST_RULES: &[RuleSpec] = &[
         why: "Passing `usize::MAX` lets a single malicious or runaway upstream/client payload exhaust process memory (OOM).",
         fix: "Pass a bounded `MAX_*_BODY_BYTES` constant (e.g. `16 * 1024 * 1024`) to `to_bytes` instead of `usize::MAX`.",
     },
+    RuleSpec {
+        id: "RUST_DUPLICATE_HELPER",
+        lang: Lang::Rust,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Warning,
+        summary: "Non-trivial private helper duplicates another helper in the same crate after renaming local variables and parameters.",
+        why: "Agents often re-implement existing private helpers under new names, splitting bug fixes and bloating maintenance surface.",
+        fix: "Reuse the existing helper (promote it to `pub(crate)` in the owning module if needed) instead of duplicating its body.",
+    },
 ];
 
 /// Builds a typed Rust finding using metadata from `RUST_RULES`.
@@ -404,7 +413,7 @@ mod tests {
 
     #[test]
     fn all_rust_rules_have_unique_ids_and_self_explanatory_copy() {
-        assert_eq!(RUST_RULES.len(), 39);
+        assert_eq!(RUST_RULES.len(), 40);
         let mut seen = BTreeSet::new();
         for rule in RUST_RULES {
             assert!(seen.insert(rule.id), "duplicate rule id: {}", rule.id);
