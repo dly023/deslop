@@ -7,7 +7,7 @@ use tree_sitter::Node;
 use super::helpers::node_text;
 
 /// Reports whether a `call_expression` passes a count-only `DynamicOn` key (`return len(...)`)
-/// or a single ID-field `For`/`Table` key while its render callback reads other fields by value.
+/// or a partial inline `For`/`Table` key while its render callback reads uncovered fields by value.
 pub(super) fn is_stale_reactive_key_call(
     call: Node<'_>,
     field_name: Option<&str>,
@@ -25,8 +25,12 @@ pub(super) fn is_stale_reactive_key_call(
         "DynamicOn" => args
             .first()
             .is_some_and(|key_fn| is_count_only_key_fn(*key_fn, bytes)),
-        "For" if args.len() >= 3 => is_single_id_key_with_value_reads(args[1], args[2], bytes),
-        "Table" if args.len() >= 4 => is_single_id_key_with_value_reads(args[1], args[3], bytes),
+        "For" if args.len() >= 3 => {
+            is_partial_inline_key_with_uncovered_reads(args[1], args[2], bytes)
+        }
+        "Table" if args.len() >= 4 => {
+            is_partial_inline_key_with_uncovered_reads(args[1], args[3], bytes)
+        }
         _ => false,
     }
 }
@@ -43,13 +47,14 @@ fn is_count_only_key_fn(node: Node<'_>, bytes: &[u8]) -> bool {
         .is_some_and(|func| func.kind() == "identifier" && node_text(func, bytes) == "len")
 }
 
-fn is_single_id_key_with_value_reads(key_fn: Node<'_>, render_fn: Node<'_>, bytes: &[u8]) -> bool {
-    let Some((key_param, id_field)) = single_id_selector_key(key_fn, bytes) else {
+fn is_partial_inline_key_with_uncovered_reads(
+    key_fn: Node<'_>,
+    render_fn: Node<'_>,
+    bytes: &[u8],
+) -> bool {
+    let Some(key_fields) = inline_key_field_set(key_fn, bytes) else {
         return false;
     };
-    if key_param.is_empty() || id_field.is_empty() {
-        return false;
-    }
     if render_fn.kind() != "func_literal" {
         return false;
     }
@@ -62,32 +67,63 @@ fn is_single_id_key_with_value_reads(key_fn: Node<'_>, render_fn: Node<'_>, byte
     let mut aliases = BTreeSet::new();
     aliases.insert(render_param);
     collect_direct_aliases(body, bytes, &mut aliases);
-    has_other_field_read(body, bytes, &aliases, id_field)
+    has_uncovered_field_read(body, bytes, &aliases, &key_fields)
 }
 
-fn single_id_selector_key<'src>(
-    key_fn: Node<'_>,
-    bytes: &'src [u8],
-) -> Option<(&'src str, &'src str)> {
+fn inline_key_field_set<'src>(key_fn: Node<'_>, bytes: &'src [u8]) -> Option<BTreeSet<&'src str>> {
+    if key_fn.kind() != "func_literal" {
+        return None;
+    }
     let param = first_param_name(key_fn, bytes)?;
+    if param.is_empty() {
+        return None;
+    }
     let ret_expr = single_return_expr(key_fn)?;
-    if ret_expr.kind() != "selector_expression" {
+    let mut fields = BTreeSet::new();
+    if !collect_inline_key_fields(ret_expr, param, bytes, &mut fields) || fields.is_empty() {
         return None;
     }
-    let operand = ret_expr.child_by_field_name("operand")?;
-    let field = ret_expr.child_by_field_name("field")?;
-    if operand.kind() != "identifier" || node_text(operand, bytes) != param {
-        return None;
-    }
-    let field_name = node_text(field, bytes);
-    if !looks_like_id_field(field_name) {
-        return None;
-    }
-    Some((param, field_name))
+    Some(fields)
 }
 
-fn looks_like_id_field(field: &str) -> bool {
-    field == "ID" || field.ends_with("ID") || field.ends_with("Id")
+fn collect_inline_key_fields<'src>(
+    node: Node<'_>,
+    param: &str,
+    bytes: &'src [u8],
+    fields: &mut BTreeSet<&'src str>,
+) -> bool {
+    if node.kind() == "selector_expression" {
+        let is_call_callee = node.parent().is_some_and(|p| {
+            p.kind() == "call_expression"
+                && p.child_by_field_name("function")
+                    .is_some_and(|f| f.id() == node.id())
+        });
+        if let (Some(operand), Some(field)) = (
+            node.child_by_field_name("operand"),
+            node.child_by_field_name("field"),
+        ) && operand.kind() == "identifier"
+            && node_text(operand, bytes) == param
+        {
+            if is_call_callee {
+                return false;
+            }
+            fields.insert(node_text(field, bytes));
+            return true;
+        }
+    }
+    if node.kind() == "identifier"
+        && node_text(node, bytes) == param
+        && node.parent().is_some_and(|p| p.kind() == "argument_list")
+    {
+        return false;
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if !collect_inline_key_fields(child, param, bytes, fields) {
+            return false;
+        }
+    }
+    true
 }
 
 fn single_return_expr(func_lit: Node<'_>) -> Option<Node<'_>> {
@@ -155,12 +191,41 @@ fn collect_direct_aliases<'src>(
     }
 }
 
-fn has_other_field_read(
+fn is_event_registration_call(node: Node<'_>, bytes: &[u8]) -> bool {
+    if node.kind() != "call_expression" {
+        return false;
+    }
+    let Some(func) = node.child_by_field_name("function") else {
+        return false;
+    };
+    let method = if func.kind() == "selector_expression" {
+        func.child_by_field_name("field")
+            .map(|f| node_text(f, bytes))
+    } else {
+        None
+    };
+    matches!(
+        method,
+        Some("OnClick" | "OnDoubleClick" | "OnContextMenu" | "OnSubmit" | "OnChange")
+    )
+}
+
+fn has_uncovered_field_read(
     node: Node<'_>,
     bytes: &[u8],
     aliases: &BTreeSet<&str>,
-    id_field: &str,
+    key_fields: &BTreeSet<&str>,
 ) -> bool {
+    if is_event_registration_call(node, bytes) {
+        // Still inspect the receiver chain (e.g. `ui.Button(it.Title)`), skip handler closures.
+        if let Some(func) = node.child_by_field_name("function")
+            && func.kind() == "selector_expression"
+            && let Some(operand) = func.child_by_field_name("operand")
+        {
+            return has_uncovered_field_read(operand, bytes, aliases, key_fields);
+        }
+        return false;
+    }
     if node.kind() == "selector_expression" {
         let is_call_callee = node.parent().is_some_and(|p| {
             p.kind() == "call_expression"
@@ -174,12 +239,12 @@ fn has_other_field_read(
             )
             && operand.kind() == "identifier"
             && aliases.contains(node_text(operand, bytes))
-            && node_text(field, bytes) != id_field
+            && !key_fields.contains(node_text(field, bytes))
         {
             return true;
         }
     }
     let mut cursor = node.walk();
     node.children(&mut cursor)
-        .any(|child| has_other_field_read(child, bytes, aliases, id_field))
+        .any(|child| has_uncovered_field_read(child, bytes, aliases, key_fields))
 }

@@ -349,6 +349,8 @@ func Render(items *ui.Signal[[]Item], ids *ui.Signal[[]string]) {
     })
     ui.For(items, func(it Item) string { return it.Key() }, func(it Item) { ui.Text(it.Title) })
     ui.For(items, func(it Item) string { return it.ID + it.Title }, func(it Item) { ui.Text(it.Title) })
+    ui.For(items, func(it Item) string { return it.ID + \":\" + it.Title }, func(it Item) { ui.Text(it.Status) })
+    ui.For(items, func(it Item) string { return it.ID + \":\" + it.Title }, func(it Item) { ui.Button(it.Title).OnClick(func() { _ = it.Status }) })
     ui.For(ids, func(id string) string { return id }, func(id string) { ui.Text(id) })
     ui.For(items, func(it Item) string { return it.ID }, func(it Item) { ui.Text(it.ID) })
 }
@@ -359,5 +361,5 @@ func Render(items *ui.Signal[[]Item], ids *ui.Signal[[]string]) {
         .filter(|f| f.rule_id == "GO_UI_STALE_REACTIVE_KEY")
         .map(|f| f.line)
         .collect();
-    assert_eq!(stale_lines, vec![6, 7, 11], "hits: {hits:?}");
+    assert_eq!(stale_lines, vec![6, 7, 11, 16], "hits: {hits:?}");
 }
