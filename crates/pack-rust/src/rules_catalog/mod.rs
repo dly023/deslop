@@ -368,6 +368,33 @@ pub const RUST_RULES: &[RuleSpec] = &[
         why: "Agents often re-implement existing private helpers under new names, splitting bug fixes and bloating maintenance surface.",
         fix: "Reuse the existing helper (promote it to `pub(crate)` in the owning module if needed) instead of duplicating its body.",
     },
+    RuleSpec {
+        id: "RUST_POLLING_SLEEP_LOOP",
+        lang: Lang::Rust,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Warning,
+        summary: "Production `loop` or `while` polls state with a fixed short `sleep(Duration::from_millis(<= 100))` instead of awaiting a notification.",
+        why: "Fixed short-interval polling loops burn idle CPU wakeups and add artificial tail latency to completion, cancellation, and shutdown paths.",
+        fix: "Replace the sleep poll with `tokio::sync::Notify::notified()`, `watch::Receiver::changed()`, channel `.recv()`, or `Child::wait()`.",
+    },
+    RuleSpec {
+        id: "RUST_SERDE_VALUE_ROUNDTRIP",
+        lang: Lang::Rust,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Warning,
+        summary: "Production code roundtrips data through an intermediate `serde_json::Value` tree (`from_value(to_value(...))` / `from_value(json!(...))`) or calls `to_value` inside `impl Serialize`.",
+        why: "Intermediate `serde_json::Value` AST roundtrips allocate temporary maps and strings for every field and erase compile-time schema guarantees.",
+        fix: "Convert directly between typed structs (`From`/`TryFrom`) or stream fields via `Serializer::serialize_struct`.",
+    },
+    RuleSpec {
+        id: "RUST_NESTED_LOCK_MAP",
+        lang: Lang::Rust,
+        layer: Layer::StaticD0,
+        default_severity: Severity::Warning,
+        summary: "Production type nests per-entry locks inside an outer synchronized map (`Mutex/RwLock<HashMap/BTreeMap<K, Arc<Mutex/RwLock<V>>>>`).",
+        why: "Two-level lock maps serialize unrelated keys behind the outer lock, invite AB-BA deadlocks when guards overlap, and fracture state invariants.",
+        fix: "Route mutations through a single owning actor task, a flat `RwLock<HashMap<K, V>>`, or a sharded concurrent map (`DashMap`).",
+    },
 ];
 
 /// Builds a typed Rust finding using metadata from `RUST_RULES`.
@@ -413,7 +440,7 @@ mod tests {
 
     #[test]
     fn all_rust_rules_have_unique_ids_and_self_explanatory_copy() {
-        assert_eq!(RUST_RULES.len(), 40);
+        assert_eq!(RUST_RULES.len(), 43);
         let mut seen = BTreeSet::new();
         for rule in RUST_RULES {
             assert!(seen.insert(rule.id), "duplicate rule id: {}", rule.id);

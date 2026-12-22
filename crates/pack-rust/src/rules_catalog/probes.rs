@@ -421,4 +421,37 @@ pub const RUST_PROBES: &[RuleProbe] = &[
             ),
         ],
     },
+    RuleProbe {
+        rule_id: "RUST_POLLING_SLEEP_LOOP",
+        bad_files: &[(
+            "src/lib.rs",
+            "use std::time::Duration;\nasync fn wait_ready(flag: &std::sync::atomic::AtomicBool) {\n    loop {\n        if flag.load(std::sync::atomic::Ordering::Acquire) { break; }\n        tokio::time::sleep(Duration::from_millis(25)).await;\n    }\n}\n",
+        )],
+        good_files: &[(
+            "src/lib.rs",
+            "use std::time::Duration;\nasync fn wait_ready(notify: &tokio::sync::Notify) {\n    notify.notified().await;\n}\nasync fn retry_with_backoff() {\n    let mut delay = 20u64;\n    loop {\n        tokio::time::sleep(Duration::from_millis(delay)).await;\n        delay = delay.saturating_mul(2);\n    }\n}\n",
+        )],
+    },
+    RuleProbe {
+        rule_id: "RUST_SERDE_VALUE_ROUNDTRIP",
+        bad_files: &[(
+            "src/lib.rs",
+            "fn convert(src: &Src) -> Result<Dst, serde_json::Error> {\n    serde_json::from_value(serde_json::to_value(src)?)\n}\n",
+        )],
+        good_files: &[(
+            "src/lib.rs",
+            "fn convert(raw: &str) -> Result<Dst, serde_json::Error> {\n    serde_json::from_str(raw)\n}\n",
+        )],
+    },
+    RuleProbe {
+        rule_id: "RUST_NESTED_LOCK_MAP",
+        bad_files: &[(
+            "src/lib.rs",
+            "use std::collections::HashMap;\nuse std::sync::Arc;\nuse tokio::sync::Mutex;\npub struct Registry {\n    items: Mutex<HashMap<String, Arc<Mutex<usize>>>>,\n}\n",
+        )],
+        good_files: &[(
+            "src/lib.rs",
+            "use std::collections::HashMap;\nuse std::sync::{Arc, Mutex, RwLock};\npub struct Registry {\n    items: RwLock<HashMap<String, usize>>,\n    locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,\n}\n",
+        )],
+    },
 ];

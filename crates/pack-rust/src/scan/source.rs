@@ -21,6 +21,8 @@ use super::idioms::{
     has_unjustified_ignore_test, is_blocking_call, is_non_prelude_glob_import,
 };
 use crate::ast::async_rules::collect_async_findings;
+use crate::ast::dirty_tricks::collect_dirty_trick_findings;
+use crate::ast::dirty_tricks_lexical::collect_lexical_dirty_trick_findings;
 use crate::ast::regex_cache::collect_uncached_regex_findings;
 use crate::ast::regions::strip_rust_with_parsed_ast;
 use crate::ast::rules::collect_ast_signature_findings;
@@ -110,6 +112,7 @@ fn scan_single_rust_file(root: &Path, file: &ScannedFile, path_index: &BTreeSet<
         collect_ast_signature_findings(file, &raw_lines, &stripped, ast_file, &mut findings);
     } else if file.scope.is_production_code() {
         collect_lexical_signature_findings(file, &raw_lines, &stripped, &mut findings);
+        collect_lexical_dirty_trick_findings(file, &raw_lines, &stripped, &mut findings);
     }
 
     let is_prod = file.scope == FileScope::Production;
@@ -158,6 +161,14 @@ fn scan_single_rust_file(root: &Path, file: &ScannedFile, path_index: &BTreeSet<
         }
         if raw.contains("[..") || raw.contains("..]") || raw.contains("..=") {
             collect_utf8_byte_slice_findings(file, &raw_lines, &stripped, ast_file, &mut findings);
+        }
+        if raw.contains("from_millis")
+            || raw.contains("from_value")
+            || raw.contains("to_value")
+            || raw.contains("HashMap")
+            || raw.contains("BTreeMap")
+        {
+            collect_dirty_trick_findings(file, &raw_lines, &stripped, ast_file, &mut findings);
         }
     }
 
